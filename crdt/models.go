@@ -37,6 +37,6 @@ type InsertOp struct {
 }
 
 // DeleteOp is what gets sent to other replicas when a character is deleted.
-type DeleteOP struct {
+type DeleteOp struct {
 	ID ID
 }
