@@ -7,7 +7,7 @@ package crdt
 // This gives every ID a total orde
 type ID struct {
 	Counter uint64
-	SiteID string
+	SiteID  string
 }
 
 // Less defines the total order over IDs
@@ -18,21 +18,21 @@ func (a ID) Less(b ID) bool {
 	return a.SiteID < b.SiteID
 }
 
-// rootID is the sentinel "left of everything" anchor 
+// rootID is the sentinel "left of everything" anchor
 var rootID = ID{Counter: 0, SiteID: ""}
 
 // Element is one character in the document, including tombstones
 type Element struct {
-	ID ID
-	Value rune
-	Deleted bool
+	ID         ID
+	Value      rune
+	Deleted    bool
 	LeftOrigin ID
 }
 
 // InsertOp is what gets sent to other replicas when a character is inserted.
 type InsertOp struct {
-	ID ID
-	Value rune
+	ID         ID
+	Value      rune
 	LeftOrigin ID
 }
 

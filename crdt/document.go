@@ -10,9 +10,9 @@ import (
 // Applying the same set of ops — in ANY order, ANY number of
 // times — must leave every replica with an identical final string.
 type Document struct {
-	mu sync.RWMutex
-	siteID string
-	counter uint64
+	mu       sync.RWMutex
+	siteID   string
+	counter  uint64
 	elements []Element
 }
 
@@ -20,10 +20,9 @@ func NewDocument(siteID string) *Document {
 	return &Document{siteID: siteID}
 }
 
-
 // indexOf finds the slice index of the element with the given ID.
 func (d *Document) indexOf(id ID) (int, bool) {
-	if id == rootID{
+	if id == rootID {
 		return -1, true
 	}
 	for i, e := range d.elements {
@@ -33,7 +32,6 @@ func (d *Document) indexOf(id ID) (int, bool) {
 	}
 	return 0, false
 }
-
 
 // integrate finds the correct insertion index for a new element anchored
 // just after leftIdx, resolving concurrent-insert ties deterministically.
@@ -45,14 +43,14 @@ func (d *Document) integrate(leftIdx int, newID ID) int {
 		if !ok {
 			break
 		}
-		if curLeftIdx < leftIdx{
+		if curLeftIdx < leftIdx {
 			break
 		}
-		if curLeftIdx == leftIdx{
-			if cur.ID.Less(newID){
+		if curLeftIdx == leftIdx {
+			if cur.ID.Less(newID) {
 				break
 			}
-			i ++
+			i++
 			continue
 		}
 		i++
@@ -60,10 +58,9 @@ func (d *Document) integrate(leftIdx int, newID ID) int {
 	return i
 }
 
-
 // LocalInsert inserts value immediately after the character with ID
 // leftID.  Returns the InsertOp to broadcast to other replicas.
-func (d *Document) LocalInsert(leftID ID, value rune) (InsertOp, error){
+func (d *Document) LocalInsert(leftID ID, value rune) (InsertOp, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 
@@ -78,7 +75,7 @@ func (d *Document) LocalInsert(leftID ID, value rune) (InsertOp, error){
 	idx := d.integrate(leftIdx, newID)
 	elem := Element{ID: newID, Value: value, LeftOrigin: leftID}
 	d.elements = append(d.elements, Element{})
-	copy(d.elements[idx+ 1:], d.elements[idx:])
+	copy(d.elements[idx+1:], d.elements[idx:])
 	d.elements[idx] = elem
 
 	return InsertOp{ID: newID, Value: value, LeftOrigin: leftID}, nil
@@ -169,11 +166,11 @@ func (d *Document) IDAt(visibleIndex int) (ID, error) {
 	d.mu.RLock()
 	defer d.mu.RUnlock()
 
-	if visibleIndex < 0{
+	if visibleIndex < 0 {
 		return rootID, nil
 	}
 
-	count := - 1
+	count := -1
 	for _, e := range d.elements {
 		if e.Deleted {
 			continue
