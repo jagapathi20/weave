@@ -6,7 +6,7 @@ import (
 	"github.com/jagapathi20/weave/crdt"
 )
 
-// Hub is the single-writer goroutine for one document/room. Every state
+// Hub is the single-writer goroutine for one document. Every state
 // change (register a client, unregister a client, apply an op) is
 // serialized by sending it through a channel into Hub.Run's select loop,
 // rather than by locking. Nothing outside Run ever touches d.clients or
@@ -15,8 +15,8 @@ import (
 type Hub struct {
 	doc *crdt.Document
 
-	clients    map[*Client]bool
-	register   chan *Client
+	clients map[*Client]bool
+	register chan *Client
 	unregister chan *Client
 
 	insertIn chan insertRequest
@@ -25,12 +25,12 @@ type Hub struct {
 
 type insertRequest struct {
 	from *Client
-	op   crdt.InsertOp
+	op crdt.InsertOp
 }
 
 type deleteRequest struct {
 	from *Client
-	op   crdt.DeleteOp
+	op crdt.DeleteOp
 }
 
 func NewHub(doc *crdt.Document) *Hub {
@@ -48,7 +48,12 @@ func (h *Hub) Run() {
 	for {
 		select {
 		case c := <-h.register:
+			// Register AND snapshot in one uninterrupted step. Nothing else can run
+			// between these two lines, because this goroutine is the only one that applies ops.
+			// so the snapshot contains exactly the ops applied before this point, and every
+			// op applied after it is broadcast into c.send AFTER the snapshot message. No gap, no duplicates
 			h.clients[c] = true
+			h.sendSnapshot(c)
 			log.Printf("hub: client %s connected (%d total)", c.siteID, len(h.clients))
 
 		case c := <-h.unregister:
@@ -72,6 +77,28 @@ func (h *Hub) Run() {
 			}
 			h.broadcastExcept(req.from, MsgDeleteAck, DeletePayload{ID: toWireID(req.op.ID)})
 		}
+	}
+}
+
+// sendSnapshot queues the full document state as the FIRST message in c's
+// outbound channel. It must only be called from inside Run (it reads h.doc
+// and relies on being sequenced with every Apply*).
+func(h *Hub) sendSnapshot(c *Client) {
+	ops, deleted := h.doc.Snapshot()
+	raw, err := encode(MsgSync, buildSyncPayload(c.siteID, ops, deleted))
+	if err != nil {
+		log.Printf("hub: encode snapshot for %s: %v", c.siteID, err)
+		delete(h.clients, c)
+		close(c.send)
+		return
+	}
+	select {
+	case c.send <- raw:
+	default:
+		// Cannot happen for a fresh client (empty buffer), but never block the hub.
+		log.Printf("hub: client %s send buffer full at registration, dropping", c.siteID)
+		delete(h.clients, c)
+		close(c.send)
 	}
 }
 

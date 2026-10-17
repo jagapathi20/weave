@@ -27,8 +27,8 @@ func NewServer(hub *Hub) *Server {
 }
 
 // ServeWS upgrades the HTTP connection, assigns this connection a siteID
-// sends it a full snapshot of the current
-// document, then hands it off to the hub and starts its pumps.
+// and hands the client to the hub. The hub sends the initial snapshot, atomically
+// with registration
 func (s *Server) ServeWS(w http.ResponseWriter, r *http.Request) {
 	conn, err := upgrader.Upgrade(w, r, nil)
 	if err != nil {
@@ -41,33 +41,14 @@ func (s *Server) ServeWS(w http.ResponseWriter, r *http.Request) {
 
 	client := NewClient(s.hub, conn, siteID)
 
-	ops, deleted := s.hub.doc.Snapshot()
-	syncPayload := SyncPayload{
-		SiteID:  siteID,
-		Ops:     make([]InsertPayload, 0, len(ops)),
-		Deleted: make([]WireID, 0, len(deleted)),
-	}
-	for _, op := range ops {
-		syncPayload.Ops = append(syncPayload.Ops, toInsertPayload(op))
-	}
-	for _, id := range deleted {
-		syncPayload.Deleted = append(syncPayload.Deleted, toWireID(id))
-	}
-	raw, err := encode(MsgSync, syncPayload)
-	if err != nil {
-		log.Printf("ws: encode sync payload: %v", err)
-		conn.Close()
-		return
-	}
-
-	if err := conn.WriteMessage(websocket.TextMessage, raw); err != nil {
-		log.Printf("ws: write sync payload: %v", err)
-		conn.Close()
-		return
-	}
-
+	// order matters
+	// 1. writePump first, so something is ready to drain client.send
+	// 	  (the snapshot will be queued the moment register is proceesed).
+	// 2. register (blocks until the hub has registered us AND queued the snapshot).
+	// 3. readPump LAST. If it started earlier and the connection died
+	//    instantly, its deferred unregister could be processed BEFORE our register
+	//    leaving a dead client in the hub forever.
 	go client.writePump()
-	go client.readPump()
-
 	s.hub.register <- client
+	go client.readPump()
 }
