@@ -164,6 +164,8 @@ func TestConcurrentJoinsConverge(t *testing.T) {
 	recv(t, writer)
 
 	var wg sync.WaitGroup
+	var registered sync.WaitGroup // Done() once the hub has accepted a joiner's register
+	registered.Add(joiners)
 	replicas := make([]*crdt.Document, joiners)
 	for i := 0; i < joiners; i++ {
 		replicas[i] = crdt.NewDocument(fmt.Sprintf("replica-%d", i))
@@ -176,6 +178,11 @@ func TestConcurrentJoinsConverge(t *testing.T) {
 			defer wg.Done()
 			time.Sleep(time.Duration(rand.Intn(3000)) * time.Microsecond)
 			c := newTestClient(h, fmt.Sprintf("joiner-%d", i))
+			// Big enough to hold every message of the run. The hub
+			// deliberately DROPS a client whose buffer is full (slow-consumer
+			// policy); this test is about snapshot correctness, not that
+			// policy, so make dropping impossible.
+			c.send = make(chan []byte, 2*opCount)
 			clients[i] = c
 
 			done := make(chan struct{})
@@ -196,7 +203,8 @@ func TestConcurrentJoinsConverge(t *testing.T) {
 				}
 			}()
 			h.register <- c
-			<-done // returns after the hub closes c.send (unregister below)
+			registered.Done() // hub received it; it will fully process it before its next receive
+			<-done            // returns after the hub closes c.send (unregister below)
 		}(i)
 	}
 
@@ -226,22 +234,13 @@ func TestConcurrentJoinsConverge(t *testing.T) {
 		}
 	}
 
-	// Wait until every joiner has registered, then barrier: unregister
-	// is handled by the hub loop AFTER every broadcast above, so each
-	// client's channel already holds everything it will ever receive.
-	deadline := time.Now().Add(5 * time.Second)
-	for {
-		ready := true
-		for _, c := range clients {
-			if c == nil {
-				ready = false
-			}
-		}
-		if ready || time.Now().After(deadline) {
-			break
-		}
-		time.Sleep(time.Millisecond)
-	}
+	// Wait until every joiner's register has been accepted. Without this, an
+	// unregister could reach the hub BEFORE its register, be ignored (unknown
+	// client), and the joiner would then wait forever.
+	// After that, unregister is handled by the hub loop AFTER every
+	// broadcast above, so each client's channel already holds everything
+	// it will ever receive: the barrier.
+	registered.Wait()
 	for _, c := range clients {
 		h.unregister <- c
 	}
