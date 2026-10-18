@@ -13,11 +13,11 @@ import (
 // calls the document's Apply* methods directly.
 
 type Hub struct {
-	id string // document id; used for log lines (set once, by HubManager, before Run starts)
+	id  string // document id; used for log lines (set once, by HubManager, before Run starts)
 	doc *crdt.Document
 
-	clients map[*Client]bool
-	register chan *Client
+	clients    map[*Client]bool
+	register   chan *Client
 	unregister chan *Client
 
 	insertIn chan insertRequest
@@ -26,12 +26,12 @@ type Hub struct {
 
 type insertRequest struct {
 	from *Client
-	op crdt.InsertOp
+	op   crdt.InsertOp
 }
 
 type deleteRequest struct {
 	from *Client
-	op crdt.DeleteOp
+	op   crdt.DeleteOp
 }
 
 func NewHub(doc *crdt.Document) *Hub {
@@ -84,7 +84,7 @@ func (h *Hub) Run() {
 // sendSnapshot queues the full document state as the FIRST message in c's
 // outbound channel. It must only be called from inside Run (it reads h.doc
 // and relies on being sequenced with every Apply*).
-func(h *Hub) sendSnapshot(c *Client) {
+func (h *Hub) sendSnapshot(c *Client) {
 	ops, deleted := h.doc.Snapshot()
 	raw, err := encode(MsgSync, buildSyncPayload(c.siteID, ops, deleted))
 	if err != nil {

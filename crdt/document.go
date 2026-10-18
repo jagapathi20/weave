@@ -19,24 +19,24 @@ import (
 // head is a sentinel element with ID rootID ("left of everything"), so an
 // anchor of rootID resolves through the same index lookup as any other ID.
 type Document struct {
-	mu       sync.RWMutex
-	siteID   string
-	counter  uint64
-	head *Element
-	index map[ID]*Element
+	mu      sync.RWMutex
+	siteID  string
+	counter uint64
+	head    *Element
+	index   map[ID]*Element
 }
 
 func NewDocument(siteID string) *Document {
 	head := &Element{ID: rootID}
 	return &Document{
 		siteID: siteID,
-		head: head, 
-		index: map[ID]*Element{rootID: head},
+		head:   head,
+		index:  map[ID]*Element{rootID: head},
 	}
 }
 
-// lookup returns the element withe given ID in o(1) average time
-func(d *Document) lookup(id ID) (*Element, bool){
+// lookup returns the element with given ID in O(1) average time
+func (d *Document) lookup(id ID) (*Element, bool) {
 	e, ok := d.index[id]
 	return e, ok
 }
@@ -47,7 +47,7 @@ func(d *Document) lookup(id ID) (*Element, bool){
 //
 // Rule(classic RGA): starting right after the anchor, keep skipping elements whose ID
 // is greater than newID; stop at the first element whose ID is smaller. Concurrent inserts
-// at the same anchor therefore end up sorted by descending ID on every replica. Elements 
+// at the same anchor therefore end up sorted by descending ID on every replica. Elements
 // that were inserted "inside" a bigger sibling's subtree have even bigger IDs (a Lamport
 // counter always exceeds the counters the inserter had already seen), so they are skipped
 // together with that sibling and stay attached to it.
@@ -59,9 +59,9 @@ func (d *Document) integrate(left *Element, newID ID) *Element {
 	return prev
 }
 
-// linkAfter splices elem into the list right after prev and register it in the index
-func (d *Document) linkAfter(prev *Element, elem Element){
-	e := elem // own heap copy; the index and listr both point at it
+// linkAfter splices elem into the list right after prev and registers it in the index
+func (d *Document) linkAfter(prev *Element, elem Element) {
+	e := elem // own heap copy; the index and list both point at it
 	e.next = prev.next
 	prev.next = &e
 	d.index[e.ID] = &e
@@ -69,12 +69,12 @@ func (d *Document) linkAfter(prev *Element, elem Element){
 
 // LocalInsert inserts value immediately after the character with ID
 // leftID. Returns the InsertOp to broadcast to other replicas.
-func(d *Document) LocalInsert(leftID ID, value rune) (InsertOp, error){
+func (d *Document) LocalInsert(leftID ID, value rune) (InsertOp, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 
 	left, ok := d.lookup(leftID)
-	if !ok{
+	if !ok {
 		return InsertOp{}, fmt.Errorf("crdt: unknown left anchor %v", leftID)
 	}
 
@@ -113,7 +113,7 @@ func (d *Document) ApplyRemoteInsert(op InsertOp) error {
 
 // LocalDelete marks the character with the given ID as deleted. We keep a tombstone
 // (Deleted: true) rather than actually removing the element, because other replicas
-// LeftOrigin references may still point at this ID - removing it would break their 
+// LeftOrigin references may still point at this ID - removing it would break their
 // ability to resolve insertion order for any future concurrent insert anchored here.
 func (d *Document) LocalDelete(id ID) (DeleteOp, error) {
 	d.mu.Lock()
@@ -160,11 +160,11 @@ func StartOfDocument() ID {
 
 // IDAt returns the ID of the visible (non-deleted) character at the given 0-based
 // visible-text index. Useful for translating a cursor position in the rendered text
-// back into a CRDT anchor for the next LocalInsert / LocalDelete.Returns StartOfDocument()
+// back into a CRDT anchor for the next LocalInsert / LocalDelete. Returns StartOfDocument()
 // for index - 1(cursor at the very start).
 // This is still O(n) : a visible index is a POSITION, and a linked list has no random access.
-// That is fine here because the server never calls it on the hot pathh (ops carry IDs, not positions).
-func (d *Document) IDAt(visibleIndex int)(ID, error) {
+// That is fine here because the server never calls it on the hot path (ops carry IDs, not positions).
+func (d *Document) IDAt(visibleIndex int) (ID, error) {
 	d.mu.RLock()
 	defer d.mu.RUnlock()
 
@@ -172,7 +172,7 @@ func (d *Document) IDAt(visibleIndex int)(ID, error) {
 		return rootID, nil
 	}
 
-	count := - 1
+	count := -1
 	for e := d.head.next; e != nil; e = e.next {
 		if e.Deleted {
 			continue

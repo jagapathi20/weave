@@ -8,7 +8,7 @@ import (
 )
 
 var (
-	ErrInvalidDocID = errors.New("ws: invalid document id")
+	ErrInvalidDocID     = errors.New("ws: invalid document id")
 	ErrTooManyDocuments = errors.New("ws: too many open documents")
 )
 
@@ -24,7 +24,7 @@ func ValidDocID(id string) bool {
 	}
 	for i := 0; i < len(id); i++ {
 		c := id[i]
-		ok := (  c>= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c== '_'
+		ok := (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_'
 		if !ok {
 			return false
 		}
@@ -44,8 +44,8 @@ func ValidDocID(id string) bool {
 // Hubs are never removed in this stage: a document lives in memory until the
 // process restarts. Safely evicting an idle document requires persisting it first
 type HubManager struct {
-	mu sync.Mutex
-	hubs map[string]*Hub
+	mu      sync.Mutex
+	hubs    map[string]*Hub
 	maxDocs int
 }
 
@@ -57,8 +57,8 @@ func NewHubManager(maxDocs int) *HubManager {
 // Check-then-create happens under the lock, so concurrent first requests for
 // the same document all receive the SAME hub (two hubs for one document
 // would silently split the room).
-func(m *HubManager) Get(docID string) (*Hub, error) {
-	if !ValidDocID(docID){
+func (m *HubManager) Get(docID string) (*Hub, error) {
+	if !ValidDocID(docID) {
 		return nil, ErrInvalidDocID
 	}
 

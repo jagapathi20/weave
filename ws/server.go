@@ -19,7 +19,7 @@ var upgrader = websocket.Upgrader{
 // Server glues the Hub to an http.Handler. It's separate from Hub itself
 // so Hub stays free of anything HTTP-specific —
 type Server struct {
-	hubs         *HubManager
+	hubs *HubManager
 }
 
 func NewServer(hubs *HubManager) *Server {

@@ -97,14 +97,13 @@ func decode(raw []byte) (Envelope, error) {
 	return env, nil
 }
 
-
 // buildSyncPayload converts a document snapshot into the wire shape sent to
 // a newly connected client. Itis pure (no I/O, noshared state), so it can
 // be called from inside the hub loop
 func buildSyncPayload(siteID string, ops []crdt.InsertOp, deleted []crdt.ID) SyncPayload {
 	payload := SyncPayload{
-		SiteID: siteID,
-		Ops: make([]InsertPayload, 0, len(ops)),
+		SiteID:  siteID,
+		Ops:     make([]InsertPayload, 0, len(ops)),
 		Deleted: make([]WireID, 0, len(deleted)),
 	}
 	for _, op := range ops {

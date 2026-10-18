@@ -30,7 +30,7 @@ type Element struct {
 
 	// next is the element that follows this one in document order
 	// (nil at the end). The document is a singly linked list so that
-	// inserting after a known element is O(1) pointer surgery instead of 
+	// inserting after a known element is O(1) pointer surgery instead of
 	// an O(n) slice shift amd so we never need numeric positions
 	next *Element
 }
