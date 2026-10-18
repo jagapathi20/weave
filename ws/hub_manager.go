@@ -4,6 +4,7 @@ import (
 	"errors"
 	"sync"
 
+	"github.com/jagapathi20/weave/bus"
 	"github.com/jagapathi20/weave/crdt"
 )
 
@@ -24,7 +25,8 @@ func ValidDocID(id string) bool {
 	}
 	for i := 0; i < len(id); i++ {
 		c := id[i]
-		ok := (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_'
+		ok := (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+			(c >= '0' && c <= '9') || c == '-' || c == '_'
 		if !ok {
 			return false
 		}
@@ -42,15 +44,36 @@ func ValidDocID(id string) bool {
 // A small mutex around a map is the right tool for that.
 //
 // Hubs are never removed in this stage: a document lives in memory until the
-// process restarts. Safely evicting an idle document requires persisting it first
+// process restarts. Safely evicting an idle document requires persisting it
+// first, which is Phase 4b. maxDocs bounds memory in the meantime.
 type HubManager struct {
 	mu      sync.Mutex
 	hubs    map[string]*Hub
 	maxDocs int
+
+	bus    bus.Bus        // nil => single-instance mode
+	loader SnapshotLoader // nil => documents start empty
 }
 
-func NewHubManager(maxDocs int) *HubManager {
-	return &HubManager{hubs: make(map[string]*Hub), maxDocs: maxDocs}
+// ManagerOption configures optional behaviour; the zero configuration is
+// the single-instance, no-persistence mode used up to Stage 3.
+type ManagerOption func(*HubManager)
+
+// WithBus makes every hub replicate its ops to, and receive ops from, other
+// server instances through b.
+func WithBus(b bus.Bus) ManagerOption { return func(m *HubManager) { m.bus = b } }
+
+// WithSnapshotLoader sets where a newly created hub loads persisted state from.
+func WithSnapshotLoader(l SnapshotLoader) ManagerOption {
+	return func(m *HubManager) { m.loader = l }
+}
+
+func NewHubManager(maxDocs int, opts ...ManagerOption) *HubManager {
+	m := &HubManager{hubs: make(map[string]*Hub), maxDocs: maxDocs}
+	for _, o := range opts {
+		o(m)
+	}
+	return m
 }
 
 // Get returns the hub for docID, creating and starting it on first use.
@@ -73,13 +96,17 @@ func (m *HubManager) Get(docID string) (*Hub, error) {
 	}
 
 	h := NewHub(crdt.NewDocument("server"))
-	h.id = docID // set BEFORE 'go h.Run()': the goroutine start orders this write before its reads
+	// Set BEFORE `go h.Run()`: the goroutine start orders these writes
+	// before any read the hub goroutine makes.
+	h.id = docID
+	h.bus = m.bus
+	h.loader = m.loader
 	m.hubs[docID] = h
 	go h.Run()
 	return h, nil
 }
 
-// Len returns the number of live documents
+// Len returns the number of live documents.
 func (m *HubManager) Len() int {
 	m.mu.Lock()
 	defer m.mu.Unlock()
