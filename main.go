@@ -4,16 +4,16 @@ import (
 	"log"
 	"net/http"
 
-	"github.com/jagapathi20/weave/crdt"
 	"github.com/jagapathi20/weave/ws"
 )
 
-func main() {
-	doc := crdt.NewDocument("server")
-	hub := ws.NewHub(doc)
-	go hub.Run()
+// maxDocuments bounds memory: documents live in RAM until the process
+// restarts (persistence and eviction arrive in a later stage).
+const maxDocuments = 1000
 
-	server := ws.NewServer(hub)
+func main() {
+	hubs := ws.NewHubManager(maxDocuments)
+	server := ws.NewServer(hubs)
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("/ws", server.ServeWS)

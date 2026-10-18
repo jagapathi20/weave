@@ -13,6 +13,7 @@ import (
 // calls the document's Apply* methods directly.
 
 type Hub struct {
+	id string // document id; used for log lines (set once, by HubManager, before Run starts)
 	doc *crdt.Document
 
 	clients map[*Client]bool
@@ -54,13 +55,13 @@ func (h *Hub) Run() {
 			// op applied after it is broadcast into c.send AFTER the snapshot message. No gap, no duplicates
 			h.clients[c] = true
 			h.sendSnapshot(c)
-			log.Printf("hub: client %s connected (%d total)", c.siteID, len(h.clients))
+			log.Printf("hub[%s]: client %s connected (%d total)", h.id, c.siteID, len(h.clients))
 
 		case c := <-h.unregister:
 			if _, ok := h.clients[c]; ok {
 				delete(h.clients, c)
 				close(c.send)
-				log.Printf("hub: client %s disconnected (%d total)", c.siteID, len(h.clients))
+				log.Printf("hub[%s]: client %s disconnected (%d total)", h.id, c.siteID, len(h.clients))
 			}
 
 		case req := <-h.insertIn:
@@ -115,7 +116,7 @@ func (h *Hub) broadcastExcept(origin *Client, t MsgType, payload any) {
 		select {
 		case c.send <- raw:
 		default:
-			log.Printf("hub: client %s send buffer full, dropping", c.siteID)
+			log.Printf("hub[%s]: client %s send buffer full, dropping", h.id, c.siteID)
 			delete(h.clients, c)
 			close(c.send)
 		}
