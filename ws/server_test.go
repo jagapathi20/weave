@@ -49,6 +49,9 @@ func readEnv(t *testing.T, conn *websocket.Conn, d time.Duration) Envelope {
 	if err != nil {
 		t.Fatalf("read: %v", err)
 	}
+	// Clear the deadline. It is absolute and sticky: left in place it would
+	// silently kill the connection's NEXT read once the time has passed.
+	conn.SetReadDeadline(time.Time{})
 	env, err := decode(raw)
 	if err != nil {
 		t.Fatal(err)

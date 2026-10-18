@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"log"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -15,14 +16,31 @@ const (
 	bootstrapTimeout = 15 * time.Second
 	publishTimeout   = 2 * time.Second
 	publishQueueSize = 4096
+
+	// One flush (encode + upload) may take at most this long.
+	flushTimeout = 30 * time.Second
+	// On shutdown, the final flush of a document gets this long.
+	shutdownFlushTimeout = 15 * time.Second
 )
 
-// SnapshotLoader fetches the last persisted state of a document. It is
-// the seam where Phase 4b (Redis cache + R2) plugs in. A nil loader means
-// "no persisted state": the hub starts from an empty document.
+// SnapshotLoader fetches the last persisted state of a document. A nil
+// loader means "no persisted state": the hub starts from an empty document.
+// A document that was never saved must return (nil, nil, nil), not an error.
 // Ops must be returned in document order (as Document.Snapshot does).
 type SnapshotLoader interface {
 	Load(ctx context.Context, docID string) (ops []crdt.InsertOp, deleted []crdt.ID, err error)
+}
+
+// SnapshotSaver persists the full state of a document. It is called from a
+// goroutine OTHER than the hub's, and may take as long as it needs.
+type SnapshotSaver interface {
+	Save(ctx context.Context, docID string, ops []crdt.InsertOp, deleted []crdt.ID) error
+}
+
+// SnapshotStore is what *store.Store implements.
+type SnapshotStore interface {
+	SnapshotLoader
+	SnapshotSaver
 }
 
 // Hub is the single-writer goroutine for one document/room. Every state
@@ -51,7 +69,27 @@ type Hub struct {
 	publishCh chan []byte   // ops to replicate; drained by the publisher goroutine
 
 	droppedPublishes atomic.Uint64 // ops we failed to replicate (see publish)
+
+	// Persistence. saver/flushEvery are set by HubManager before Run starts.
+	// persist, dirty and flushing belong to the hub goroutine alone.
+	saver      SnapshotSaver
+	flushEvery time.Duration
+	persist    bool       // may this hub write snapshots? (false if the load failed)
+	dirty      bool       // ops applied since the last snapshot was taken
+	flushing   bool       // a flush goroutine is in flight
+	flushDone  chan error // the flush goroutine reports here (capacity 1)
+
+	flushes       atomic.Uint64 // successful flushes
+	failedFlushes atomic.Uint64
+
+	quit     chan struct{} // closed by Stop
+	stopped  chan struct{} // closed when Run returns
+	stopOnce sync.Once
 }
+
+// Flushes / FailedFlushes count completed snapshot writes (observability, tests).
+func (h *Hub) Flushes() uint64       { return h.flushes.Load() }
+func (h *Hub) FailedFlushes() uint64 { return h.failedFlushes.Load() }
 
 // DroppedPublishes is how many locally-applied ops could not be replicated
 // to other instances (queue full or Redis error). Non-zero means instances
@@ -76,11 +114,24 @@ func NewHub(doc *crdt.Document) *Hub {
 		unregister: make(chan *Client),
 		insertIn:   make(chan insertRequest),
 		deleteIn:   make(chan deleteRequest),
+		flushDone:  make(chan error, 1),
+		quit:       make(chan struct{}),
+		stopped:    make(chan struct{}),
 	}
 }
 
 func (h *Hub) Run() {
+	defer close(h.stopped)
 	h.bootstrap()
+
+	// A nil channel is never ready in a select, so with persistence off the
+	// tick case below simply never fires.
+	var tick <-chan time.Time
+	if h.saver != nil && h.persist && h.flushEvery > 0 {
+		t := time.NewTicker(h.flushEvery)
+		defer t.Stop()
+		tick = t.C
+	}
 
 	for {
 		select {
@@ -107,6 +158,7 @@ func (h *Hub) Run() {
 				req.from.sendError(err.Error())
 				continue
 			}
+			h.dirty = true
 			h.replicate(req.from, MsgInsertAck, toInsertPayload(req.op))
 
 		case req := <-h.deleteIn:
@@ -114,6 +166,7 @@ func (h *Hub) Run() {
 				req.from.sendError(err.Error())
 				continue
 			}
+			h.dirty = true
 			h.replicate(req.from, MsgDeleteAck, DeletePayload{ID: toWireID(req.op.ID)})
 
 		// An op that another INSTANCE applied. A nil h.remote (no bus) is
@@ -125,6 +178,16 @@ func (h *Hub) Run() {
 				continue
 			}
 			h.applyRemote(raw)
+
+		case <-tick:
+			h.maybeFlush()
+
+		case err := <-h.flushDone:
+			h.flushFinished(err)
+
+		case <-h.quit:
+			h.finalFlush()
+			return
 		}
 	}
 }
@@ -207,35 +270,55 @@ func (h *Hub) applyRemote(raw []byte) {
 		log.Printf("hub[%s]: unexpected remote message type %q", h.id, env.Type)
 		return
 	}
+	h.dirty = true
 	h.broadcastRaw(nil, raw) // nil origin: every local client gets it
 }
 
-// bootstrap prepares a hub that was just created on this instance. With no
-// bus it does nothing. With a bus, the ORDER of the steps is the whole point:
+// bootstrap prepares a hub that was just created on this instance, BEFORE
+// it serves anyone. It restores persisted state (if a loader is configured)
+// and joins the cross-instance bus (if one is configured). With neither, it
+// does nothing.
+//
+// With both, the ORDER of the steps is the whole point:
 //
 //  1. SUBSCRIBE first. Redis pub/sub keeps no history; anything published
 //     before we subscribe is gone for good.
 //  2. Buffer incoming ops while the snapshot loads.
 //  3. Load the persisted snapshot.
 //  4. Apply the snapshot as the base state.
-//  5. Apply the buffered ops on top, in order (idempotent: an op that is
-//     already inside the snapshot is a harmless no-op).
+//  5. Apply the buffered ops on top, in order (idempotent: an op already
+//     inside the snapshot is a harmless no-op).
 //  6. Only then start the normal loop.
 //
 // Reverse steps 1 and 3 and ops published during the load fall into a gap
 // nobody can recover. No client is registered yet (register is not read
 // until Run's loop starts), so nothing needs broadcasting meanwhile.
+//
+// If the snapshot cannot be loaded, this hub must NOT persist: its state is
+// not built on the stored history, so writing it back would overwrite good
+// data with a partial document. It keeps serving clients, memory-only.
 func (h *Hub) bootstrap() {
-	if h.bus == nil {
+	h.persist = h.saver != nil
+	if h.bus == nil && h.loader == nil {
 		return
 	}
+
 	ctx, cancel := context.WithTimeout(context.Background(), bootstrapTimeout)
 	defer cancel()
 
-	sub, err := h.bus.Subscribe(ctx, h.id) // 1
-	if err != nil {
-		log.Printf("hub[%s]: DEGRADED: cannot subscribe, running local-only: %v", h.id, err)
-		return
+	var sub bus.Subscription
+	if h.bus != nil {
+		s, err := h.bus.Subscribe(ctx, h.id) // 1
+		if err != nil {
+			log.Printf("hub[%s]: DEGRADED: cannot subscribe, no cross-instance sync: %v", h.id, err)
+		} else {
+			sub = s
+		}
+	}
+	// A nil channel never fires in a select: the same trick as in Run.
+	var subC <-chan []byte
+	if sub != nil {
+		subC = sub.C()
 	}
 
 	if h.loader != nil {
@@ -254,16 +337,20 @@ func (h *Hub) bootstrap() {
 	loading:
 		for {
 			select {
-			case raw, ok := <-sub.C():
+			case raw, ok := <-subC:
 				if !ok {
 					log.Printf("hub[%s]: DEGRADED: subscription closed during bootstrap", h.id)
-					return
+					sub, subC = nil, nil
+					continue
 				}
 				buffered = append(buffered, raw)
 			case r := <-done:
 				if r.err != nil {
-					log.Printf("hub[%s]: DEGRADED: snapshot load failed, running local-only: %v", h.id, r.err)
-					sub.Close()
+					log.Printf("hub[%s]: DEGRADED: snapshot load failed; serving from memory only and NOT persisting: %v", h.id, r.err)
+					h.persist = false
+					if sub != nil {
+						sub.Close()
+					}
 					return
 				}
 				for _, op := range r.ops { // 4
@@ -282,7 +369,7 @@ func (h *Hub) bootstrap() {
 		// Messages that arrived after the loader finished but are still queued.
 		for drained := false; !drained; {
 			select {
-			case raw, ok := <-sub.C():
+			case raw, ok := <-subC:
 				if !ok {
 					drained = true
 					break
@@ -297,9 +384,86 @@ func (h *Hub) bootstrap() {
 		}
 	}
 
-	h.remote = sub.C() // 6
-	h.publishCh = make(chan []byte, publishQueueSize)
-	go h.publisher()
+	if sub != nil { // 6
+		h.remote = subC
+		h.publishCh = make(chan []byte, publishQueueSize)
+		go h.publisher()
+	}
+}
+
+// maybeFlush starts a snapshot write if (and only if) something changed
+// since the last one and no write is already running.
+//
+// The split matters. COPYING the state (Snapshot) must happen here, on the
+// hub goroutine: only this goroutine mutates the document, so the copy is
+// consistent. ENCODING and UPLOADING (CPU- and network-bound) happen in a
+// separate goroutine, so a slow R2 never stalls editing.
+func (h *Hub) maybeFlush() {
+	if !h.dirty || h.flushing || h.saver == nil || !h.persist {
+		return
+	}
+	ops, deleted := h.doc.Snapshot()
+	h.dirty = false // edits from now on make it dirty again
+	h.flushing = true
+
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), flushTimeout)
+		defer cancel()
+		h.flushDone <- h.saver.Save(ctx, h.id, ops, deleted)
+	}()
+}
+
+// flushFinished runs on the hub goroutine when a flush goroutine reports.
+func (h *Hub) flushFinished(err error) {
+	h.flushing = false
+	if err != nil {
+		h.dirty = true // not durable yet: try again on the next tick
+		h.failedFlushes.Add(1)
+		log.Printf("hub[%s]: flush FAILED, will retry (data since the last good flush is at risk): %v", h.id, err)
+		return
+	}
+	h.flushes.Add(1)
+}
+
+// finalFlush runs once, when the hub is stopping: wait for any flush in
+// flight, then write whatever is still unsaved, synchronously.
+func (h *Hub) finalFlush() {
+	if h.saver == nil || !h.persist {
+		return
+	}
+	if h.flushing {
+		select {
+		case err := <-h.flushDone:
+			h.flushFinished(err)
+		case <-time.After(shutdownFlushTimeout):
+			log.Printf("hub[%s]: in-flight flush did not finish during shutdown", h.id)
+		}
+	}
+	if !h.dirty {
+		return
+	}
+	ops, deleted := h.doc.Snapshot()
+	ctx, cancel := context.WithTimeout(context.Background(), shutdownFlushTimeout)
+	defer cancel()
+	if err := h.saver.Save(ctx, h.id, ops, deleted); err != nil {
+		h.failedFlushes.Add(1)
+		log.Printf("hub[%s]: FINAL flush failed, unsaved edits are lost: %v", h.id, err)
+		return
+	}
+	h.dirty = false
+	h.flushes.Add(1)
+}
+
+// Stop asks the hub to flush and exit, and waits until it has (or ctx ends).
+// Intended for process shutdown: after Stop the hub no longer serves clients.
+func (h *Hub) Stop(ctx context.Context) error {
+	h.stopOnce.Do(func() { close(h.quit) })
+	select {
+	case <-h.stopped:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 }
 
 // sendSnapshot queues the full document state as the FIRST message in c's

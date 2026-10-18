@@ -1,8 +1,10 @@
 package ws
 
 import (
+	"context"
 	"errors"
 	"sync"
+	"time"
 
 	"github.com/jagapathi20/weave/bus"
 	"github.com/jagapathi20/weave/crdt"
@@ -11,6 +13,7 @@ import (
 var (
 	ErrInvalidDocID     = errors.New("ws: invalid document id")
 	ErrTooManyDocuments = errors.New("ws: too many open documents")
+	ErrShuttingDown     = errors.New("ws: server is shutting down")
 )
 
 const maxDocIDLen = 64
@@ -53,6 +56,10 @@ type HubManager struct {
 
 	bus    bus.Bus        // nil => single-instance mode
 	loader SnapshotLoader // nil => documents start empty
+
+	saver      SnapshotSaver // nil => nothing is ever written
+	flushEvery time.Duration
+	closed     bool // set by Shutdown: no new hubs
 }
 
 // ManagerOption configures optional behaviour; the zero configuration is
@@ -66,6 +73,17 @@ func WithBus(b bus.Bus) ManagerOption { return func(m *HubManager) { m.bus = b }
 // WithSnapshotLoader sets where a newly created hub loads persisted state from.
 func WithSnapshotLoader(l SnapshotLoader) ManagerOption {
 	return func(m *HubManager) { m.loader = l }
+}
+
+// WithPersistence stores every document's snapshots in s: hubs load their
+// state from it on creation and write it back every flushEvery while they
+// have unsaved edits. The flush interval is the maximum data a crash can lose.
+func WithPersistence(s SnapshotStore, flushEvery time.Duration) ManagerOption {
+	return func(m *HubManager) {
+		m.loader = s
+		m.saver = s
+		m.flushEvery = flushEvery
+	}
 }
 
 func NewHubManager(maxDocs int, opts ...ManagerOption) *HubManager {
@@ -88,6 +106,9 @@ func (m *HubManager) Get(docID string) (*Hub, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
+	if m.closed {
+		return nil, ErrShuttingDown
+	}
 	if h, ok := m.hubs[docID]; ok {
 		return h, nil
 	}
@@ -101,6 +122,8 @@ func (m *HubManager) Get(docID string) (*Hub, error) {
 	h.id = docID
 	h.bus = m.bus
 	h.loader = m.loader
+	h.saver = m.saver
+	h.flushEvery = m.flushEvery
 	m.hubs[docID] = h
 	go h.Run()
 	return h, nil
@@ -111,4 +134,29 @@ func (m *HubManager) Len() int {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return len(m.hubs)
+}
+
+// Shutdown stops accepting new documents, then asks every hub to write its
+// unsaved edits and stop, waiting until all have finished or ctx ends. Hubs
+// are stopped in parallel so total time is the slowest flush, not the sum.
+func (m *HubManager) Shutdown(ctx context.Context) error {
+	m.mu.Lock()
+	m.closed = true
+	hubs := make([]*Hub, 0, len(m.hubs))
+	for _, h := range m.hubs {
+		hubs = append(hubs, h)
+	}
+	m.mu.Unlock()
+
+	errs := make(chan error, len(hubs))
+	for _, h := range hubs {
+		go func(h *Hub) { errs <- h.Stop(ctx) }(h)
+	}
+	var first error
+	for range hubs {
+		if err := <-errs; err != nil && first == nil {
+			first = err
+		}
+	}
+	return first
 }
