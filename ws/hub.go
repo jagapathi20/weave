@@ -24,6 +24,16 @@ const (
 	publishTimeout   = 2 * time.Second
 	publishQueueSize = 4096
 
+	// At most this many snapshot encodings run at once per hub. Encoding a
+	// large document is CPU-heavy; a burst of joins must not start hundreds of
+	// them at the same time.
+	maxConcurrentJoinEncodes = 4
+
+	// A client that is still waiting for its snapshot has the live edits it is
+	// missing buffered by the hub. If that backlog grows past this many messages
+	// the client is too slow to catch up and is disconnected (it can reconnect).
+	maxJoinBuffer = 4096
+
 	// One flush (encode + upload) may take at most this long.
 	flushTimeout = 30 * time.Second
 	// On shutdown, the final flush of a document gets this long.
@@ -93,6 +103,19 @@ type Hub struct {
 	stopped  chan struct{} // closed when Run returns
 	stopOnce sync.Once
 
+	// Clients that have registered but have not yet received their snapshot
+	// (it is being encoded OFF the hub goroutine). While joining, a client is not
+	// in h.clients; every edit made meanwhile is buffered for it here and delivered
+	// right after the snapshot, so it still sees snapshot first, then every later
+	// edit, with no gap and no duplicate.
+	joining  map[*Client]*joiner
+	joinDone chan joinResult
+	joinSem  chan struct{}
+
+	testJoinGate func(siteID string) <-chan struct{} // tests only: per-client gate that encoding waits on
+	encodesNow   atomic.Int32                        // snapshot encodings in progress (observability, tests)
+	encodesMax   atomic.Int32                        // the highest value encodesNow ever reached
+
 	// Ownership and lifecycle. Set by HubManager before Run starts.
 	lease     *ownership.Lease // the right to serve this document (nil: ownership not in use)
 	leaseLost <-chan struct{}  // closed when the lease can no longer be trusted (nil: never)
@@ -102,6 +125,21 @@ type Hub struct {
 	idleTimer *time.Timer      // armed only while there are no clients
 	idleC     <-chan time.Time // idleTimer.C, or nil
 }
+
+// joiner is the hub's bookkeeping for one client that is waiting for its snapshot.
+type joiner struct {
+	buffered [][]byte // encoded edits made since the snapshot was frozen
+}
+
+type joinResult struct {
+	c   *Client
+	raw []byte // the encoded sync message
+	err error
+}
+
+// members counts every client that must keep the hub alive: connected ones and
+// those still waiting for their snapshot.
+func (h *Hub) members() int { return len(h.clients) + len(h.joining) }
 
 // Register adds c to the hub and sends it the snapshot. It returns
 // ErrHubStopped instead of blocking forever if the hub has retired.
@@ -140,7 +178,7 @@ func (h *Hub) submitDelete(req deleteRequest) {
 
 // armIdle starts the idle countdown if the hub has no clients. Hub goroutine only.
 func (h *Hub) armIdle() {
-	if h.idleAfter <= 0 || len(h.clients) > 0 || h.idleTimer != nil {
+	if h.idleAfter <= 0 || h.members() > 0 || h.idleTimer != nil {
 		return
 	}
 	h.idleTimer = time.NewTimer(h.idleAfter)
@@ -176,6 +214,10 @@ func (h *Hub) teardown(flush bool) {
 
 	for c := range h.clients {
 		delete(h.clients, c)
+		c.closeSend()
+	}
+	for c := range h.joining {
+		delete(h.joining, c)
 		c.closeSend()
 	}
 	if h.sub != nil {
@@ -227,6 +269,9 @@ func NewHub(doc *crdt.Document) *Hub {
 		flushDone:  make(chan error, 1),
 		quit:       make(chan struct{}),
 		stopped:    make(chan struct{}),
+		joining:    make(map[*Client]*joiner),
+		joinDone:   make(chan joinResult),
+		joinSem:    make(chan struct{}, maxConcurrentJoinEncodes),
 	}
 }
 
@@ -249,22 +294,28 @@ func (h *Hub) Run() {
 		select {
 		case c := <-h.register:
 			h.disarmIdle()
-			// Register AND snapshot in one uninterrupted step. Nothing
-			// else can run between these two lines, because this
-			// goroutine is the only one that applies ops. So the snapshot
-			// contains exactly the ops applied before this point, and every
-			// op applied after it is broadcast into c.send AFTER the
-			// snapshot message. No gap, no duplicates.
-			h.clients[c] = true
-			h.sendSnapshot(c)
-			h.armIdle() // no-op unless the snapshot could not be queued and c was dropped
-			log.Printf("hub[%s]: client %s connected (%d total)", h.id, c.siteID, len(h.clients))
+			// Joining is a hub-side step that is O(runs), not O(characters):
+			// FREEZE the document right now, in the same uninterrupted step
+			// as the registration. The frozen view contains exactly the ops
+			// applied before this point; every op applied after it is buffered
+			// for this client and delivered AFTER its snapshot. The expensive
+			// work (expanding and JSON-encoding the document) happens on another
+			// goroutine, so the rest of the room keeps editing meanwhile.
+			h.beginJoin(c)
+
+		case r := <-h.joinDone:
+			h.finishJoin(r)
 
 		case c := <-h.unregister:
 			if _, ok := h.clients[c]; ok {
 				delete(h.clients, c)
 				c.closeSend()
 				log.Printf("hub[%s]: client %s disconnected (%d total)", h.id, c.siteID, len(h.clients))
+				h.armIdle()
+			} else if _, ok := h.joining[c]; ok {
+				delete(h.joining, c)
+				c.closeSend()
+				log.Printf("hub[%s]: client %s left while joining", h.id, c.siteID)
 				h.armIdle()
 			}
 
@@ -304,7 +355,7 @@ func (h *Hub) Run() {
 		// document and free its memory. (Only armed when persistence is on.)
 		case <-h.idleC:
 			h.idleTimer, h.idleC = nil, nil
-			if len(h.clients) == 0 {
+			if h.members() == 0 {
 				log.Printf("hub[%s]: idle for %v, flushing and releasing the document", h.id, h.idleAfter)
 				h.teardown(true)
 				return
@@ -534,13 +585,14 @@ func (h *Hub) maybeFlush() {
 	if !h.dirty || h.flushing || h.saver == nil || !h.persist {
 		return
 	}
-	ops, deleted := h.doc.Snapshot()
-	h.dirty = false // edits from now on make it dirty again
+	frozen := h.doc.Freeze() // O(runs); the O(characters) expansion happens below, off the hub
+	h.dirty = false          // edits from now on make it dirty again
 	h.flushing = true
 
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), flushTimeout)
 		defer cancel()
+		ops, deleted := frozen.Snapshot()
 		h.flushDone <- h.saver.Save(ctx, h.id, ops, deleted)
 	}()
 }
@@ -598,26 +650,85 @@ func (h *Hub) Stop(ctx context.Context) error {
 	}
 }
 
-// sendSnapshot queues the full document state as the FIRST message in c's
-// outbound channel. It must only be called from inside Run (it reads h.doc
-// and relies on being sequenced with every Apply*).
-func (h *Hub) sendSnapshot(c *Client) {
-	ops, deleted := h.doc.Snapshot()
-	raw, err := encode(MsgSync, buildSyncPayload(c.siteID, ops, deleted))
-	if err != nil {
-		log.Printf("hub: encode snapshot for %s: %v", c.siteID, err)
-		delete(h.clients, c)
-		c.closeSend()
+// beginJoin starts the asynchronous snapshot for c. Hub goroutine only.
+func (h *Hub) beginJoin(c *Client) {
+	frozen := h.doc.Freeze() // O(runs): see crdt.Frozen
+	h.joining[c] = &joiner{}
+
+	go func() {
+		raw, err := h.encodeSnapshot(frozen, c.siteID)
+		select {
+		case h.joinDone <- joinResult{c: c, raw: raw, err: err}:
+		case <-h.stopped: // the hub is gone; nobody is listening
+		}
+	}()
+}
+
+// encodeSnapshot turns a frozen view into the sync message. It runs on its own
+// goroutine, never on the hub's, and at most maxConcurrentJoinEncodes at once.
+func (h *Hub) encodeSnapshot(frozen *crdt.Frozen, siteID string) ([]byte, error) {
+	select {
+	case h.joinSem <- struct{}{}:
+		defer func() { <-h.joinSem }()
+	case <-h.stopped:
+		return nil, ErrHubStopped
+	}
+
+	n := h.encodesNow.Add(1)
+	defer h.encodesNow.Add(-1)
+	for {
+		m := h.encodesMax.Load()
+		if n <= m || h.encodesMax.CompareAndSwap(m, n) {
+			break
+		}
+	}
+
+	if h.testJoinGate != nil {
+		if gate := h.testJoinGate(siteID); gate != nil {
+			select {
+			case <-gate:
+			case <-h.stopped:
+				return nil, ErrHubStopped
+			}
+		}
+	}
+
+	ops, deleted := frozen.Snapshot()
+	return encode(MsgSync, buildSyncPayload(siteID, ops, deleted))
+}
+
+// finishJoin runs on the hub goroutine when a snapshot is ready. It delivers the
+// snapshot FIRST, then every edit buffered while it was being made, and only
+// then makes the client a normal member of the room.
+func (h *Hub) finishJoin(r joinResult) {
+	j, ok := h.joining[r.c]
+	if !ok {
+		return // the client left (or was dropped) while its snapshot was being made
+	}
+	delete(h.joining, r.c)
+
+	if r.err != nil {
+		log.Printf("hub[%s]: snapshot for %s failed: %v", h.id, r.c.siteID, r.err)
+		r.c.closeSend()
+		h.armIdle()
 		return
 	}
-	select {
-	case c.send <- raw:
-	default:
-		// Cannot happen for a fresh client (empty buffer), but never block the hub.
-		log.Printf("hub: client %s send buffer full at registration, dropping", c.siteID)
-		delete(h.clients, c)
-		c.closeSend()
+	if !r.c.trySend(r.raw) {
+		log.Printf("hub[%s]: client %s send buffer full at registration, dropping", h.id, r.c.siteID)
+		r.c.closeSend()
+		h.armIdle()
+		return
 	}
+	for _, raw := range j.buffered {
+		if !r.c.trySend(raw) {
+			log.Printf("hub[%s]: client %s could not take its buffered edits, dropping", h.id, r.c.siteID)
+			r.c.closeSend()
+			h.armIdle()
+			return
+		}
+	}
+	h.clients[r.c] = true
+	log.Printf("hub[%s]: client %s connected (%d total)", h.id, r.c.siteID, len(h.clients))
 }
 
 // broadcastRaw sends already-encoded bytes to every local client except
@@ -633,6 +744,20 @@ func (h *Hub) broadcastRaw(origin *Client, raw []byte) {
 			delete(h.clients, c)
 			c.closeSend()
 		}
+	}
+	// Clients still waiting for their snapshot get the edit buffered, so it
+	// reaches them right after the snapshot.
+	for c, j := range h.joining {
+		if c == origin {
+			continue
+		}
+		if len(j.buffered) >= maxJoinBuffer {
+			log.Printf("hub[%s]: client %s is too slow to join (%d edits waiting), dropping", h.id, c.siteID, len(j.buffered))
+			delete(h.joining, c)
+			c.closeSend()
+			continue
+		}
+		j.buffered = append(j.buffered, raw)
 	}
 	h.armIdle() // a dropped client may have been the last one
 }
