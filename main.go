@@ -16,6 +16,7 @@ import (
 
 	"github.com/jagapathi20/weave/bus"
 	"github.com/jagapathi20/weave/meta"
+	"github.com/jagapathi20/weave/ownership"
 	"github.com/jagapathi20/weave/store"
 	"github.com/jagapathi20/weave/ws"
 )
@@ -24,7 +25,12 @@ import (
 // (idle-document eviction is a later stage).
 const maxDocuments = 1000
 
-const defaultFlushInterval = 10 * time.Second
+const (
+	defaultFlushInterval = 10 * time.Second
+	defaultOwnerTTL      = 10 * time.Second
+	defaultOwnerRenew    = 3 * time.Second
+	defaultIdleTimeout   = 60 * time.Second
+)
 
 func main() {
 	// Cancelled on Ctrl-C or SIGTERM (what hosting platforms send before a
@@ -34,6 +40,7 @@ func main() {
 
 	var opts []ws.ManagerOption
 	var rdb *redis.Client
+	var owners *ownership.Registry
 
 	// REDIS_URL enables multi-instance mode and the snapshot cache
 	// (e.g. rediss://:password@host:port for TLS).
@@ -51,9 +58,36 @@ func main() {
 			log.Fatalf("redis unreachable: %v", err)
 		}
 
-		instanceID := newInstanceID()
+		// INSTANCE_ID names this process. Random by default; set it when a
+		// load balancer must recognise instances by name (the redirect cookie
+		// carries this value).
+		instanceID := os.Getenv("INSTANCE_ID")
+		if instanceID == "" {
+			instanceID = newInstanceID()
+		}
 		log.Printf("multi-instance mode: instance %s", instanceID)
-		opts = append(opts, ws.WithBus(bus.NewRedisBus(rdb, instanceID)))
+
+		if os.Getenv("PUBSUB") != "off" {
+			opts = append(opts, ws.WithBus(bus.NewRedisBus(rdb, instanceID)))
+		} else {
+			log.Printf("PUBSUB=off: ops are not published between instances")
+		}
+
+		// Document ownership: exactly one instance serves each document;
+		// the others tell clients where to go. OWNERSHIP=off disables it.
+		if os.Getenv("OWNERSHIP") != "off" {
+			ttl := envDuration("OWNER_TTL", defaultOwnerTTL)
+			renew := envDuration("OWNER_RENEW", defaultOwnerRenew)
+			if ttl <= 2*renew {
+				log.Fatalf("OWNER_TTL (%v) must be more than twice OWNER_RENEW (%v), or one slow heartbeat loses every document", ttl, renew)
+			}
+			owners = ownership.New(ownership.NewRedisKV(rdb),
+				ownership.Info{ID: instanceID, URL: os.Getenv("PUBLIC_URL")},
+				ownership.Options{TTL: ttl, RenewEvery: renew})
+			opts = append(opts, ws.WithOwnership(owners), ws.WithIdleTimeout(envDuration("IDLE_TIMEOUT", defaultIdleTimeout)))
+			log.Printf("document ownership enabled (lease %v, renewed every %v, idle documents released after %v)",
+				ttl, renew, envDuration("IDLE_TIMEOUT", defaultIdleTimeout))
+		}
 	} else {
 		log.Printf("REDIS_URL not set: single-instance mode")
 	}
@@ -92,6 +126,10 @@ func main() {
 		log.Printf("R2_* not set: documents live in memory only and are lost on restart")
 	}
 
+	if owners != nil && os.Getenv("R2_ENDPOINT") == "" {
+		log.Printf("WARNING: ownership is on but persistence is off: a document is lost when its instance stops or fails over, and idle documents are never released")
+	}
+
 	hubs := ws.NewHubManager(maxDocuments, opts...)
 	server := ws.NewServer(hubs)
 
@@ -119,6 +157,10 @@ func main() {
 	srv.Shutdown(sctx) // stop accepting new connections (open WebSockets are not tracked by it)
 	if err := hubs.Shutdown(sctx); err != nil {
 		log.Printf("shutdown: some documents may not have been flushed: %v", err)
+	}
+	// Hubs release their ownership as they stop; this releases anything left and stops the heartbeat.
+	if owners != nil {
+		owners.Close(sctx)
 	}
 	// Close the database pool only AFTER the hubs have stopped: their final
 	// flushes still call the after-save hook, which needs it.
@@ -161,14 +203,17 @@ func newSnapshotStore(rdb *redis.Client) *store.Store {
 	return store.New(blob, cache)
 }
 
-func flushInterval() time.Duration {
-	v := os.Getenv("FLUSH_INTERVAL")
+func flushInterval() time.Duration { return envDuration("FLUSH_INTERVAL", defaultFlushInterval) }
+
+// envDuration reads a positive duration such as "10s" from the environment.
+func envDuration(name string, def time.Duration) time.Duration {
+	v := os.Getenv(name)
 	if v == "" {
-		return defaultFlushInterval
+		return def
 	}
 	d, err := time.ParseDuration(v)
 	if err != nil || d <= 0 {
-		log.Fatalf("FLUSH_INTERVAL %q: want a positive duration such as 10s", v)
+		log.Fatalf("%s %q: want a positive duration such as 10s", name, v)
 	}
 	return d
 }
