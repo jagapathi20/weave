@@ -15,7 +15,10 @@ type anyOp struct {
 func (d *Document) hasID(id ID) bool {
 	d.mu.RLock()
 	defer d.mu.RUnlock()
-	_, ok := d.index[id]
+	if id == rootID {
+		return true
+	}
+	_, _, ok := d.find(id)
 	return ok
 }
 
