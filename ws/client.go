@@ -3,6 +3,7 @@ package ws
 import (
 	"encoding/json"
 	"log"
+	"sync"
 	"time"
 
 	"github.com/gorilla/websocket"
@@ -22,6 +23,54 @@ type Client struct {
 	conn   *websocket.Conn
 	siteID string
 	send   chan []byte
+
+	// send is closed (by closeSend) when the hub drops or releases this
+	// client. Sending on a closed channel panics, and more than one goroutine
+	// sends to a client (the hub, and readPump's sendError), so every send and
+	// the close go through this mutex and the closed flag.
+	mu     sync.Mutex
+	closed bool
+
+	// If closeCode is set (before closeSend), writePump sends it as the
+	// WebSocket close code instead of a plain close.
+	closeCode   int
+	closeReason string
+}
+
+// trySend queues raw for the client without ever blocking or panicking.
+// It reports false if the client is closed or its buffer is full.
+func (c *Client) trySend(raw []byte) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.closed {
+		return false
+	}
+	select {
+	case c.send <- raw:
+		return true
+	default:
+		return false
+	}
+}
+
+// closeSend closes the outbound channel exactly once. writePump then
+// flushes what is queued, sends the close frame and ends.
+func (c *Client) closeSend() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if !c.closed {
+		c.closed = true
+		close(c.send)
+	}
+}
+
+// redirect tells the client to reconnect to another instance, then closes it.
+func (c *Client) redirect(owner RedirectPayload) {
+	if raw, err := encode(MsgRedirect, owner); err == nil {
+		c.trySend(raw)
+	}
+	c.closeCode, c.closeReason = CloseRedirect, "document is owned by another instance"
+	c.closeSend()
 }
 
 func NewClient(hub *Hub, conn *websocket.Conn, siteID string) *Client {
@@ -35,7 +84,7 @@ func NewClient(hub *Hub, conn *websocket.Conn, siteID string) *Client {
 
 func (c *Client) readPump() {
 	defer func() {
-		c.hub.unregister <- c
+		c.hub.Unregister(c)
 		c.conn.Close()
 	}()
 
@@ -67,7 +116,7 @@ func (c *Client) readPump() {
 				c.sendError("bad insert payload: " + err.Error())
 				continue
 			}
-			c.hub.insertIn <- insertRequest{from: c, op: p.toOp()}
+			c.hub.submitInsert(insertRequest{from: c, op: p.toOp()})
 
 		case MsgDelete:
 			var p DeletePayload
@@ -75,7 +124,7 @@ func (c *Client) readPump() {
 				c.sendError("bad delete payload: " + err.Error())
 				continue
 			}
-			c.hub.deleteIn <- deleteRequest{from: c, op: p.toOp()}
+			c.hub.submitDelete(deleteRequest{from: c, op: p.toOp()})
 		default:
 			c.sendError("unknown message type: " + string(env.Type))
 
@@ -101,7 +150,11 @@ func (c *Client) writePump() {
 		case msg, ok := <-c.send:
 			c.conn.SetWriteDeadline(time.Now().Add(writeWait))
 			if !ok {
-				c.conn.WriteMessage(websocket.CloseMessage, []byte{})
+				if c.closeCode != 0 {
+					c.conn.WriteMessage(websocket.CloseMessage, websocket.FormatCloseMessage(c.closeCode, c.closeReason))
+				} else {
+					c.conn.WriteMessage(websocket.CloseMessage, []byte{})
+				}
 				return
 			}
 			if err := c.conn.WriteMessage(websocket.TextMessage, msg); err != nil {
@@ -123,8 +176,5 @@ func (c *Client) sendError(msg string) {
 		log.Printf("ws: encode error payload: %v", err)
 		return
 	}
-	select {
-	case c.send <- raw:
-	default:
-	}
+	c.trySend(raw)
 }

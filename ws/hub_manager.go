@@ -3,17 +3,27 @@ package ws
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sync"
 	"time"
 
 	"github.com/jagapathi20/weave/bus"
 	"github.com/jagapathi20/weave/crdt"
+	"github.com/jagapathi20/weave/ownership"
 )
+
+// acquireTimeout bounds how long Get waits for the ownership registry.
+const acquireTimeout = 5 * time.Second
 
 var (
 	ErrInvalidDocID     = errors.New("ws: invalid document id")
 	ErrTooManyDocuments = errors.New("ws: too many open documents")
 	ErrShuttingDown     = errors.New("ws: server is shutting down")
+
+	// ErrOwnershipUnavailable: the registry could not be reached, so we cannot
+	// tell whether another instance owns the document. We refuse rather than
+	// risk two instances serving one document ("fail closed").
+	ErrOwnershipUnavailable = errors.New("ws: cannot determine document owner")
 )
 
 const maxDocIDLen = 64
@@ -60,6 +70,26 @@ type HubManager struct {
 	saver      SnapshotSaver // nil => nothing is ever written
 	flushEvery time.Duration
 	closed     bool // set by Shutdown: no new hubs
+
+	owners      *ownership.Registry // nil => this instance serves any document it is asked for
+	idleTimeout time.Duration       // retire idle documents after this long (needs persistence)
+
+	pending map[string]*pendingHub // documents being created right now (see Get)
+}
+
+// pendingHub lets concurrent Gets for one new document share a single creation.
+type pendingHub struct {
+	done chan struct{}
+	hub  *Hub
+	err  error
+}
+
+// NotOwnerError is returned by Get when ANOTHER instance owns the document.
+// The caller should send the client there (see Server.ServeWS).
+type NotOwnerError struct{ Owner ownership.Info }
+
+func (e *NotOwnerError) Error() string {
+	return fmt.Sprintf("ws: document is owned by instance %s", e.Owner.ID)
 }
 
 // ManagerOption configures optional behaviour; the zero configuration is
@@ -86,8 +116,27 @@ func WithPersistence(s SnapshotStore, flushEvery time.Duration) ManagerOption {
 	}
 }
 
+// WithOwnership makes this manager create a hub for a document only after
+// winning that document's lease in r. For a document owned elsewhere, Get
+// returns *NotOwnerError.
+func WithOwnership(r *ownership.Registry) ManagerOption {
+	return func(m *HubManager) { m.owners = r }
+}
+
+// WithIdleTimeout retires a hub that has had no clients for d: it saves the
+// document, releases ownership and frees memory. It only takes effect when
+// persistence is configured, because an evicted document that was never
+// saved would simply be lost.
+func WithIdleTimeout(d time.Duration) ManagerOption {
+	return func(m *HubManager) { m.idleTimeout = d }
+}
+
 func NewHubManager(maxDocs int, opts ...ManagerOption) *HubManager {
-	m := &HubManager{hubs: make(map[string]*Hub), maxDocs: maxDocs}
+	m := &HubManager{
+		hubs:    make(map[string]*Hub),
+		pending: make(map[string]*pendingHub),
+		maxDocs: maxDocs,
+	}
 	for _, o := range opts {
 		o(m)
 	}
@@ -95,25 +144,87 @@ func NewHubManager(maxDocs int, opts ...ManagerOption) *HubManager {
 }
 
 // Get returns the hub for docID, creating and starting it on first use.
-// Check-then-create happens under the lock, so concurrent first requests for
-// the same document all receive the SAME hub (two hubs for one document
-// would silently split the room).
+//
+// Creating a hub may involve the network (winning the ownership lease), so it
+// must NOT happen while holding m.mu: that would freeze every other document
+// behind one slow Redis call. Instead the first caller for a new document
+// registers a "pending" entry, releases the lock, creates the hub, then
+// publishes it; concurrent callers for the same document wait on the pending
+// entry and receive the same result. (Two hubs for one document would
+// silently split the room.)
+//
+// Errors worth branching on: *NotOwnerError (another instance owns it),
+// ErrOwnershipUnavailable, ErrTooManyDocuments, ErrShuttingDown.
 func (m *HubManager) Get(docID string) (*Hub, error) {
 	if !ValidDocID(docID) {
 		return nil, ErrInvalidDocID
 	}
 
 	m.mu.Lock()
-	defer m.mu.Unlock()
-
 	if m.closed {
+		m.mu.Unlock()
 		return nil, ErrShuttingDown
 	}
 	if h, ok := m.hubs[docID]; ok {
+		m.mu.Unlock()
 		return h, nil
 	}
-	if len(m.hubs) >= m.maxDocs {
+	if p, ok := m.pending[docID]; ok {
+		m.mu.Unlock()
+		<-p.done
+		return p.hub, p.err
+	}
+	if len(m.hubs)+len(m.pending) >= m.maxDocs {
+		m.mu.Unlock()
 		return nil, ErrTooManyDocuments
+	}
+	p := &pendingHub{done: make(chan struct{})}
+	m.pending[docID] = p
+	m.mu.Unlock()
+
+	h, err := m.create(docID)
+
+	m.mu.Lock()
+	delete(m.pending, docID)
+	switch {
+	case err != nil:
+	case m.closed: // Shutdown began while we were creating it
+		err = ErrShuttingDown
+	default:
+		m.hubs[docID] = h
+	}
+	m.mu.Unlock()
+
+	if err != nil {
+		if h != nil && h.lease != nil { // we won the lease but will not use it
+			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			h.lease.Release(ctx)
+			cancel()
+		}
+		p.hub, p.err = nil, err
+	} else {
+		go h.Run()
+		p.hub = h
+	}
+	close(p.done)
+	return p.hub, p.err
+}
+
+// create builds (but does not start) the hub for docID, first winning the
+// ownership lease if ownership is in use.
+func (m *HubManager) create(docID string) (*Hub, error) {
+	var lease *ownership.Lease
+	if m.owners != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), acquireTimeout)
+		l, owner, err := m.owners.Acquire(ctx, docID)
+		cancel()
+		switch {
+		case err != nil:
+			return nil, fmt.Errorf("%w: %v", ErrOwnershipUnavailable, err)
+		case owner != nil:
+			return nil, &NotOwnerError{Owner: *owner}
+		}
+		lease = l
 	}
 
 	h := NewHub(crdt.NewDocument("server"))
@@ -124,9 +235,44 @@ func (m *HubManager) Get(docID string) (*Hub, error) {
 	h.loader = m.loader
 	h.saver = m.saver
 	h.flushEvery = m.flushEvery
-	m.hubs[docID] = h
-	go h.Run()
+	if m.saver != nil {
+		h.idleAfter = m.idleTimeout
+	}
+	if lease != nil {
+		h.lease = lease
+		h.leaseLost = lease.Lost()
+	}
+	h.onStop = func(h *Hub) { m.remove(docID, h) }
 	return h, nil
+}
+
+// remove forgets a retired hub (only if it is still the registered one).
+func (m *HubManager) remove(docID string, h *Hub) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.hubs[docID] == h {
+		delete(m.hubs, docID)
+	}
+}
+
+// Attach registers c with the hub for docID. If the hub retired in the
+// meantime (idle eviction, lost lease) it asks for the document's current hub
+// and tries again.
+func (m *HubManager) Attach(docID string, hub *Hub, c *Client) (*Hub, error) {
+	for attempt := 0; attempt < 5; attempt++ {
+		c.hub = hub
+		err := hub.Register(c)
+		if err == nil {
+			return hub, nil
+		}
+		if !errors.Is(err, ErrHubStopped) {
+			return nil, err
+		}
+		if hub, err = m.Get(docID); err != nil {
+			return nil, err
+		}
+	}
+	return nil, ErrHubStopped
 }
 
 // Len returns the number of live documents.

@@ -3,6 +3,7 @@ package ws
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"log"
 	"sync"
 	"sync/atomic"
@@ -10,7 +11,13 @@ import (
 
 	"github.com/jagapathi20/weave/bus"
 	"github.com/jagapathi20/weave/crdt"
+	"github.com/jagapathi20/weave/ownership"
 )
+
+// ErrHubStopped is returned when a hub retired (idle, lease lost, shutdown)
+// between the moment a caller obtained it and the moment it used it. The
+// caller should ask the HubManager for the document's hub again.
+var ErrHubStopped = errors.New("ws: hub stopped")
 
 const (
 	bootstrapTimeout = 15 * time.Second
@@ -85,6 +92,109 @@ type Hub struct {
 	quit     chan struct{} // closed by Stop
 	stopped  chan struct{} // closed when Run returns
 	stopOnce sync.Once
+
+	// Ownership and lifecycle. Set by HubManager before Run starts.
+	lease     *ownership.Lease // the right to serve this document (nil: ownership not in use)
+	leaseLost <-chan struct{}  // closed when the lease can no longer be trusted (nil: never)
+	onStop    func(*Hub)       // called by the hub when it is done, so the manager forgets it
+	sub       bus.Subscription // the bus subscription, if any
+	idleAfter time.Duration    // retire after this long with no clients (0: never)
+	idleTimer *time.Timer      // armed only while there are no clients
+	idleC     <-chan time.Time // idleTimer.C, or nil
+}
+
+// Register adds c to the hub and sends it the snapshot. It returns
+// ErrHubStopped instead of blocking forever if the hub has retired.
+func (h *Hub) Register(c *Client) error {
+	select {
+	case h.register <- c:
+		return nil
+	case <-h.stopped:
+		return ErrHubStopped
+	}
+}
+
+// Unregister removes c. Safe to call after the hub has stopped.
+func (h *Hub) Unregister(c *Client) {
+	select {
+	case h.unregister <- c:
+	case <-h.stopped:
+	}
+}
+
+// submitInsert / submitDelete hand a client's op to the hub, or drop it
+// if the hub has retired (rather than blocking the client's readPump forever).
+func (h *Hub) submitInsert(req insertRequest) {
+	select {
+	case h.insertIn <- req:
+	case <-h.stopped:
+	}
+}
+
+func (h *Hub) submitDelete(req deleteRequest) {
+	select {
+	case h.deleteIn <- req:
+	case <-h.stopped:
+	}
+}
+
+// armIdle starts the idle countdown if the hub has no clients. Hub goroutine only.
+func (h *Hub) armIdle() {
+	if h.idleAfter <= 0 || len(h.clients) > 0 || h.idleTimer != nil {
+		return
+	}
+	h.idleTimer = time.NewTimer(h.idleAfter)
+	h.idleC = h.idleTimer.C
+}
+
+func (h *Hub) disarmIdle() {
+	if h.idleTimer != nil {
+		h.idleTimer.Stop()
+		h.idleTimer, h.idleC = nil, nil
+	}
+}
+
+// teardown is the single exit path of a hub. The ORDER matters:
+//
+//  1. final flush (unless we lost the lease: then another instance may be the
+//     owner and writing, and our state must not overwrite theirs);
+//  2. disconnect every remaining client;
+//  3. release the ownership lease, AFTER the flush, so that whoever becomes
+//     owner next loads a snapshot that already contains our last edits;
+//  4. tell the manager to forget this hub, again only after the flush, so a
+//     replacement hub can never load a snapshot older than our final one.
+//
+// Run's deferred close(h.stopped) happens last, which is what unblocks
+// callers waiting in Register.
+func (h *Hub) teardown(flush bool) {
+	h.disarmIdle()
+	if flush {
+		h.finalFlush()
+	} else {
+		log.Printf("hub[%s]: abandoning the document without flushing", h.id)
+	}
+
+	for c := range h.clients {
+		delete(h.clients, c)
+		c.closeSend()
+	}
+	if h.sub != nil {
+		h.sub.Close()
+	}
+	if h.publishCh != nil {
+		close(h.publishCh) // ends the publisher goroutine
+		h.publishCh = nil
+	}
+	if h.lease != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		if err := h.lease.Release(ctx); err != nil {
+			log.Printf("hub[%s]: releasing ownership failed (it will expire by itself): %v", h.id, err)
+		}
+		cancel()
+	}
+	if h.onStop != nil {
+		h.onStop(h)
+	}
 }
 
 // Flushes / FailedFlushes count completed snapshot writes (observability, tests).
@@ -133,9 +243,12 @@ func (h *Hub) Run() {
 		tick = t.C
 	}
 
+	h.armIdle() // nobody is connected yet
+
 	for {
 		select {
 		case c := <-h.register:
+			h.disarmIdle()
 			// Register AND snapshot in one uninterrupted step. Nothing
 			// else can run between these two lines, because this
 			// goroutine is the only one that applies ops. So the snapshot
@@ -144,13 +257,15 @@ func (h *Hub) Run() {
 			// snapshot message. No gap, no duplicates.
 			h.clients[c] = true
 			h.sendSnapshot(c)
+			h.armIdle() // no-op unless the snapshot could not be queued and c was dropped
 			log.Printf("hub[%s]: client %s connected (%d total)", h.id, c.siteID, len(h.clients))
 
 		case c := <-h.unregister:
 			if _, ok := h.clients[c]; ok {
 				delete(h.clients, c)
-				close(c.send)
+				c.closeSend()
 				log.Printf("hub[%s]: client %s disconnected (%d total)", h.id, c.siteID, len(h.clients))
+				h.armIdle()
 			}
 
 		case req := <-h.insertIn:
@@ -185,8 +300,24 @@ func (h *Hub) Run() {
 		case err := <-h.flushDone:
 			h.flushFinished(err)
 
+		// Nobody has been connected for idleAfter: save, let go of the
+		// document and free its memory. (Only armed when persistence is on.)
+		case <-h.idleC:
+			h.idleTimer, h.idleC = nil, nil
+			if len(h.clients) == 0 {
+				log.Printf("hub[%s]: idle for %v, flushing and releasing the document", h.id, h.idleAfter)
+				h.teardown(true)
+				return
+			}
+
+		// We can no longer prove we are the owner. Stop at once; do NOT flush.
+		case <-h.leaseLost:
+			log.Printf("hub[%s]: ownership lease lost; stopping", h.id)
+			h.teardown(false)
+			return
+
 		case <-h.quit:
-			h.finalFlush()
+			h.teardown(true)
 			return
 		}
 	}
@@ -385,6 +516,7 @@ func (h *Hub) bootstrap() {
 	}
 
 	if sub != nil { // 6
+		h.sub = sub
 		h.remote = subC
 		h.publishCh = make(chan []byte, publishQueueSize)
 		go h.publisher()
@@ -475,7 +607,7 @@ func (h *Hub) sendSnapshot(c *Client) {
 	if err != nil {
 		log.Printf("hub: encode snapshot for %s: %v", c.siteID, err)
 		delete(h.clients, c)
-		close(c.send)
+		c.closeSend()
 		return
 	}
 	select {
@@ -484,7 +616,7 @@ func (h *Hub) sendSnapshot(c *Client) {
 		// Cannot happen for a fresh client (empty buffer), but never block the hub.
 		log.Printf("hub: client %s send buffer full at registration, dropping", c.siteID)
 		delete(h.clients, c)
-		close(c.send)
+		c.closeSend()
 	}
 }
 
@@ -496,12 +628,11 @@ func (h *Hub) broadcastRaw(origin *Client, raw []byte) {
 		if c == origin {
 			continue
 		}
-		select {
-		case c.send <- raw:
-		default:
+		if !c.trySend(raw) {
 			log.Printf("hub[%s]: client %s send buffer full, dropping", h.id, c.siteID)
 			delete(h.clients, c)
-			close(c.send)
+			c.closeSend()
 		}
 	}
+	h.armIdle() // a dropped client may have been the last one
 }

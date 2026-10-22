@@ -19,7 +19,16 @@ const (
 	MsgInsertAck MsgType = "insert_ack" // insert broadcast
 	MsgDeleteAck MsgType = "delete_ack" // delete broadcast
 	MsgError     MsgType = "error"
+
+	// MsgRedirect tells the client that ANOTHER instance owns this document
+	// and it should reconnect there. Sent right before the server closes the
+	// connection with CloseRedirect.
+	MsgRedirect MsgType = "redirect"
 )
+
+// CloseRedirect is the WebSocket close code that accompanies MsgRedirect.
+// Codes 4000-4999 are reserved for applications.
+const CloseRedirect = 4307
 
 // Envelope the outer shape of every message
 type Envelope struct {
@@ -46,6 +55,14 @@ type SyncPayload struct {
 	SiteID  string          `json:"siteId"`
 	Ops     []InsertPayload `json:"ops"`
 	Deleted []WireID        `json:"deleted"`
+}
+
+// RedirectPayload names the owning instance. URL is its public address when
+// it has one; behind a load balancer the client reconnects to the SAME url and
+// the balancer routes by the "weave_instance" cookie set on the upgrade response.
+type RedirectPayload struct {
+	Instance string `json:"instance"`
+	URL      string `json:"url,omitempty"`
 }
 
 type ErrorPayload struct {
@@ -98,8 +115,8 @@ func decode(raw []byte) (Envelope, error) {
 }
 
 // buildSyncPayload converts a document snapshot into the wire shape sent to
-// a newly connected client. Itis pure (no I/O, noshared state), so it can
-// be called from inside the hub loop
+// a newly connected client. It is pure (no I/O, no shared state), so it can
+// be called from inside the hub loop.
 func buildSyncPayload(siteID string, ops []crdt.InsertOp, deleted []crdt.ID) SyncPayload {
 	payload := SyncPayload{
 		SiteID:  siteID,
