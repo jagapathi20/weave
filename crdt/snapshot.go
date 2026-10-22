@@ -9,22 +9,10 @@ package crdt
 // consumes snapshots (the WebSocket sync message, the storage codec) sees
 // exactly the character-level state it always did. Rebuilding a document by
 // applying these ops in order re-forms the runs automatically.
+//
+// It is O(characters). A goroutine that owns the document and must stay
+// responsive (the hub) should call Freeze, which is cheap, and expand the
+// result elsewhere.
 func (d *Document) Snapshot() (ops []InsertOp, deleted []ID) {
-	d.mu.RLock()
-	defer d.mu.RUnlock()
-
-	ops = make([]InsertOp, 0, d.chars)
-	for r := d.head.next; r != nil; r = r.next {
-		for i, ch := range r.text {
-			left := r.left
-			if i > 0 {
-				left = r.charID(i - 1)
-			}
-			ops = append(ops, InsertOp{ID: r.charID(i), Value: ch, LeftOrigin: left})
-			if r.dead.get(i) {
-				deleted = append(deleted, r.charID(i))
-			}
-		}
-	}
-	return ops, deleted
+	return d.Freeze().Snapshot()
 }
