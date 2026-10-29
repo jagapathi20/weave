@@ -14,6 +14,11 @@ const (
 	MsgInsert MsgType = "insert"
 	MsgDelete MsgType = "delete"
 
+	// MsgReauth carries a fresh access token over the already-open connection,
+	// so a long editing session can outlive any single access token without
+	// reconnecting. Handled by readPump only; never reaches the hub.
+	MsgReauth MsgType = "reauth"
+
 	// Server -> Client
 	MsgSync      MsgType = "sync"
 	MsgInsertAck MsgType = "insert_ack" // insert broadcast
@@ -24,11 +29,21 @@ const (
 	// and it should reconnect there. Sent right before the server closes the
 	// connection with CloseRedirect.
 	MsgRedirect MsgType = "redirect"
+
+	// MsgReauthOK acknowledges a successful MsgReauth and reports the new deadline.
+	MsgReauthOK MsgType = "reauth_ok"
 )
 
 // CloseRedirect is the WebSocket close code that accompanies MsgRedirect.
 // Codes 4000-4999 are reserved for applications.
 const CloseRedirect = 4307
+
+// Close codes for authentication, in the same application range.
+// 4401 echoes HTTP 401 ("authenticate again"), 4403 echoes 403.
+const (
+	CloseAuthExpired = 4401 // access token expired and no re-auth arrived in time
+	CloseAuthDenied  = 4403 // re-auth presented a token for a DIFFERENT user
+)
 
 // Envelope the outer shape of every message
 type Envelope struct {
@@ -63,6 +78,17 @@ type SyncPayload struct {
 type RedirectPayload struct {
 	Instance string `json:"instance"`
 	URL      string `json:"url,omitempty"`
+}
+
+// ReauthPayload is the body of MsgReauth: a new access token.
+type ReauthPayload struct {
+	Token string `json:"token"`
+}
+
+// ReauthOKPayload tells the client when the connection will next expire
+// (Unix milliseconds), so it can schedule its next re-auth.
+type ReauthOKPayload struct {
+	ExpiresAt int64 `json:"expiresAt"`
 }
 
 type ErrorPayload struct {
