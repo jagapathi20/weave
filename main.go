@@ -17,8 +17,10 @@ import (
 
 	"github.com/jagapathi20/weave/auth"
 	"github.com/jagapathi20/weave/bus"
+	"github.com/jagapathi20/weave/docs"
 	"github.com/jagapathi20/weave/meta"
 	"github.com/jagapathi20/weave/ownership"
+	"github.com/jagapathi20/weave/perms"
 	"github.com/jagapathi20/weave/store"
 	"github.com/jagapathi20/weave/ws"
 )
@@ -143,13 +145,28 @@ func main() {
 		if metaStore == nil {
 			log.Fatalf("JWT_SECRET is set but DATABASE_URL is not: accounts need the database")
 		}
-		svc := newAuthService(secret, metaStore, rdb)
+		svc, limiter := newAuthService(secret, metaStore, rdb)
 		origins := splitList(os.Getenv("CORS_ORIGINS"))
-		serverOpts = append(serverOpts, ws.WithAuth(svc), ws.WithAllowedOrigins(origins))
+
+		// Authorization: permission changes travel as events (Redis pub/sub
+		// between instances, in-process without Redis) to ONE router per
+		// instance, which wakes exactly the open connections they concern.
+		var notifier perms.Notifier = perms.NewMemoryNotifier()
+		if rdb != nil {
+			notifier = perms.NewRedisNotifier(rdb)
+		}
+		router := perms.NewRouter()
+		go router.Serve(ctx, notifier, log.Printf)
+
+		serverOpts = append(serverOpts, ws.WithAuth(svc), ws.WithAllowedOrigins(origins), ws.WithAuthorizer(metaStore, router))
 		mux.Handle("/auth/", auth.NewHandler(svc, auth.HTTPConfig{
 			AllowedOrigins: origins,
 			TrustProxyHops: envInt("TRUST_PROXY_HOPS", 0),
 		}))
+		api := auth.CORS(origins, docs.NewHandler(docs.Config{Store: metaStore, Verifier: svc, Notifier: notifier, Limiter: limiter}))
+		mux.Handle("/docs", api)
+		mux.Handle("/docs/", api)
+		log.Printf("authorization enabled: documents must be created through POST /docs (ids are server-generated)")
 		go svc.RunCleanup(ctx, time.Hour) // stops when ctx is cancelled (SIGTERM)
 		if len(origins) == 0 {
 			log.Printf("CORS_ORIGINS not set: browsers on OTHER origins cannot call /auth/* (set it to your frontend's origin)")
@@ -198,7 +215,7 @@ func main() {
 
 // newAuthService builds the auth service from the environment. A bad value is
 // fatal: silently falling back to weaker settings would be worse than not starting.
-func newAuthService(secret string, db *meta.Store, rdb *redis.Client) *auth.Service {
+func newAuthService(secret string, db *meta.Store, rdb *redis.Client) (*auth.Service, auth.Limiter) {
 	key, err := auth.NewKey(secret)
 	if err != nil {
 		log.Fatalf("JWT_SECRET: %v", err)
@@ -238,7 +255,7 @@ func newAuthService(secret string, db *meta.Store, rdb *redis.Client) *auth.Serv
 	if err != nil {
 		log.Fatalf("auth: %v", err)
 	}
-	return svc
+	return svc, limits
 }
 
 // envInt reads a non-negative integer from the environment.
