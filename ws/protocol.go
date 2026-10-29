@@ -30,6 +30,10 @@ const (
 	// connection with CloseRedirect.
 	MsgRedirect MsgType = "redirect"
 
+	// MsgAccess tells the client its access level changed (or that it tried to
+	// write without the right to). The payload is the level: read, write or owner.
+	MsgAccess MsgType = "access"
+
 	// MsgReauthOK acknowledges a successful MsgReauth and reports the new deadline.
 	MsgReauthOK MsgType = "reauth_ok"
 )
@@ -43,6 +47,11 @@ const CloseRedirect = 4307
 const (
 	CloseAuthExpired = 4401 // access token expired and no re-auth arrived in time
 	CloseAuthDenied  = 4403 // re-auth presented a token for a DIFFERENT user
+
+	// CloseAccessRevoked: the user's access to this document was removed (or
+	// the document was deleted) while the connection was open. 4404 echoes the
+	// HTTP policy of answering "no such document" for both cases.
+	CloseAccessRevoked = 4404
 )
 
 // Envelope the outer shape of every message
@@ -78,6 +87,11 @@ type SyncPayload struct {
 type RedirectPayload struct {
 	Instance string `json:"instance"`
 	URL      string `json:"url,omitempty"`
+}
+
+// AccessPayload is the body of MsgAccess.
+type AccessPayload struct {
+	Level string `json:"level"`
 }
 
 // ReauthPayload is the body of MsgReauth: a new access token.
