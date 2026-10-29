@@ -8,12 +8,14 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
 
 	"github.com/redis/go-redis/v9"
 
+	"github.com/jagapathi20/weave/auth"
 	"github.com/jagapathi20/weave/bus"
 	"github.com/jagapathi20/weave/meta"
 	"github.com/jagapathi20/weave/ownership"
@@ -131,9 +133,33 @@ func main() {
 	}
 
 	hubs := ws.NewHubManager(maxDocuments, opts...)
-	server := ws.NewServer(hubs)
 
 	mux := http.NewServeMux()
+	var serverOpts []ws.ServerOption
+
+	// JWT_SECRET turns authentication on. Without it the server is open: every
+	// valid document id can be opened by anyone (the behaviour before Stage 11).
+	if secret := os.Getenv("JWT_SECRET"); secret != "" {
+		if metaStore == nil {
+			log.Fatalf("JWT_SECRET is set but DATABASE_URL is not: accounts need the database")
+		}
+		svc := newAuthService(secret, metaStore, rdb)
+		origins := splitList(os.Getenv("CORS_ORIGINS"))
+		serverOpts = append(serverOpts, ws.WithAuth(svc), ws.WithAllowedOrigins(origins))
+		mux.Handle("/auth/", auth.NewHandler(svc, auth.HTTPConfig{
+			AllowedOrigins: origins,
+			TrustProxyHops: envInt("TRUST_PROXY_HOPS", 0),
+		}))
+		go svc.RunCleanup(ctx, time.Hour) // stops when ctx is cancelled (SIGTERM)
+		if len(origins) == 0 {
+			log.Printf("CORS_ORIGINS not set: browsers on OTHER origins cannot call /auth/* (set it to your frontend's origin)")
+		}
+		log.Printf("authentication enabled (guest login: %v)", os.Getenv("ALLOW_GUEST") == "on")
+	} else {
+		log.Printf("WARNING: JWT_SECRET not set: authentication is OFF, anyone can open any document")
+	}
+
+	server := ws.NewServer(hubs, serverOpts...)
 	mux.HandleFunc("/ws", server.ServeWS)
 
 	port := os.Getenv("PORT")
@@ -168,6 +194,75 @@ func main() {
 		metaStore.Close()
 	}
 	log.Printf("bye")
+}
+
+// newAuthService builds the auth service from the environment. A bad value is
+// fatal: silently falling back to weaker settings would be worse than not starting.
+func newAuthService(secret string, db *meta.Store, rdb *redis.Client) *auth.Service {
+	key, err := auth.NewKey(secret)
+	if err != nil {
+		log.Fatalf("JWT_SECRET: %v", err)
+	}
+	keys := []auth.Key{key}
+	// During key rotation: put the NEW secret in JWT_SECRET and the old one
+	// here. New tokens use the new key; tokens signed by the old one still
+	// verify until they expire (<= ACCESS_TTL), then remove this variable.
+	if prev := os.Getenv("JWT_SECRET_PREVIOUS"); prev != "" {
+		pk, err := auth.NewKey(prev)
+		if err != nil {
+			log.Fatalf("JWT_SECRET_PREVIOUS: %v", err)
+		}
+		keys = append(keys, pk)
+	}
+
+	// Tickets and rate-limit counters must be SHARED between instances: the
+	// request that mints a ticket and the upgrade that redeems it can land on
+	// different instances.
+	var tickets auth.TicketStore
+	var limits auth.Limiter
+	if rdb != nil {
+		tickets, limits = auth.NewRedisTicketStore(rdb), auth.NewRedisLimiter(rdb)
+	} else {
+		log.Printf("WARNING: no REDIS_URL: WebSocket tickets and login rate limits are per-process (fine for ONE instance only)")
+		tickets, limits = auth.NewMemoryTicketStore(nil), auth.NewMemoryLimiter(nil)
+	}
+
+	svc, err := auth.NewService(db, tickets, limits, auth.Config{
+		Keys:       keys,
+		AccessTTL:  envDuration("ACCESS_TTL", auth.DefaultAccessTTL),
+		RefreshTTL: envDuration("REFRESH_TTL", auth.DefaultRefreshTTL),
+		GuestTTL:   envDuration("GUEST_TTL", auth.DefaultGuestTTL),
+		AllowGuest: os.Getenv("ALLOW_GUEST") == "on",
+		Hasher:     auth.NewHasher(envInt("HASH_CONCURRENCY", 0)),
+	})
+	if err != nil {
+		log.Fatalf("auth: %v", err)
+	}
+	return svc
+}
+
+// envInt reads a non-negative integer from the environment.
+func envInt(name string, def int) int {
+	v := os.Getenv(name)
+	if v == "" {
+		return def
+	}
+	n, err := strconv.Atoi(v)
+	if err != nil || n < 0 {
+		log.Fatalf("%s %q: want a non-negative integer", name, v)
+	}
+	return n
+}
+
+// splitList splits "a, b,c" into trimmed non-empty items.
+func splitList(s string) []string {
+	var out []string
+	for _, p := range strings.Split(s, ",") {
+		if p = strings.TrimSpace(p); p != "" {
+			out = append(out, p)
+		}
+	}
+	return out
 }
 
 // newSnapshotStore returns the R2-backed store, or nil if persistence is not
