@@ -1,0 +1,12210 @@
+{
+ "description": "Single-user editor sessions. Replay each scenario's steps on a fresh editor and compare the document text after every step. 'undo'/'redo' with nothing to do leave the text unchanged. Indexes are visible-character positions (not bytes).",
+ "scenarios": [
+  {
+   "name": "undo and redo typing",
+   "steps": [
+    {
+     "do": "insert",
+     "char": "a",
+     "text": "a"
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": "b",
+     "text": "ab"
+    },
+    {
+     "do": "insert",
+     "index": 2,
+     "char": "c",
+     "text": "abc"
+    },
+    {
+     "do": "undo",
+     "text": "ab"
+    },
+    {
+     "do": "undo",
+     "text": "a"
+    },
+    {
+     "do": "undo",
+     "text": ""
+    },
+    {
+     "do": "undo",
+     "text": ""
+    },
+    {
+     "do": "redo",
+     "text": "a"
+    },
+    {
+     "do": "redo",
+     "text": "ab"
+    },
+    {
+     "do": "redo",
+     "text": "abc"
+    },
+    {
+     "do": "redo",
+     "text": "abc"
+    }
+   ]
+  },
+  {
+   "name": "undo a delete restores the character in place",
+   "steps": [
+    {
+     "do": "insert",
+     "char": "h",
+     "text": "h"
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": "e",
+     "text": "he"
+    },
+    {
+     "do": "insert",
+     "index": 2,
+     "char": "l",
+     "text": "hel"
+    },
+    {
+     "do": "insert",
+     "index": 3,
+     "char": "l",
+     "text": "hell"
+    },
+    {
+     "do": "insert",
+     "index": 4,
+     "char": "o",
+     "text": "hello"
+    },
+    {
+     "do": "delete",
+     "index": 1,
+     "text": "hllo"
+    },
+    {
+     "do": "undo",
+     "text": "hello"
+    },
+    {
+     "do": "redo",
+     "text": "hllo"
+    },
+    {
+     "do": "undo",
+     "text": "hello"
+    }
+   ]
+  },
+  {
+   "name": "history follows a character that was deleted and restored",
+   "steps": [
+    {
+     "do": "insert",
+     "char": "b",
+     "text": "b"
+    },
+    {
+     "do": "delete",
+     "text": ""
+    },
+    {
+     "do": "undo",
+     "text": "b"
+    },
+    {
+     "do": "undo",
+     "text": ""
+    },
+    {
+     "do": "redo",
+     "text": "b"
+    },
+    {
+     "do": "redo",
+     "text": ""
+    },
+    {
+     "do": "undo",
+     "text": "b"
+    }
+   ]
+  },
+  {
+   "name": "restore is exact when text was typed after the anchor",
+   "steps": [
+    {
+     "do": "insert",
+     "char": "C",
+     "text": "C"
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": "T",
+     "text": "CT"
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": "X",
+     "text": "CXT"
+    },
+    {
+     "do": "delete",
+     "index": 2,
+     "text": "CX"
+    },
+    {
+     "do": "undo",
+     "text": "CXT"
+    }
+   ]
+  },
+  {
+   "name": "a fresh edit clears redo but keeps undo",
+   "steps": [
+    {
+     "do": "insert",
+     "char": "a",
+     "text": "a"
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": "b",
+     "text": "ab"
+    },
+    {
+     "do": "undo",
+     "text": "a"
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": "X",
+     "text": "aX"
+    },
+    {
+     "do": "redo",
+     "text": "aX"
+    },
+    {
+     "do": "undo",
+     "text": "a"
+    },
+    {
+     "do": "undo",
+     "text": ""
+    }
+   ]
+  },
+  {
+   "name": "a group typed as a word is one undo step",
+   "steps": [
+    {
+     "do": "beginGroup",
+     "text": ""
+    },
+    {
+     "do": "insert",
+     "char": "h",
+     "text": "h"
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": "e",
+     "text": "he"
+    },
+    {
+     "do": "insert",
+     "index": 2,
+     "char": "l",
+     "text": "hel"
+    },
+    {
+     "do": "insert",
+     "index": 3,
+     "char": "l",
+     "text": "hell"
+    },
+    {
+     "do": "insert",
+     "index": 4,
+     "char": "o",
+     "text": "hello"
+    },
+    {
+     "do": "endGroup",
+     "text": "hello"
+    },
+    {
+     "do": "insert",
+     "index": 5,
+     "char": "!",
+     "text": "hello!"
+    },
+    {
+     "do": "undo",
+     "text": "hello"
+    },
+    {
+     "do": "undo",
+     "text": ""
+    },
+    {
+     "do": "redo",
+     "text": "hello"
+    },
+    {
+     "do": "redo",
+     "text": "hello!"
+    }
+   ]
+  },
+  {
+   "name": "a deleted selection comes back in order",
+   "steps": [
+    {
+     "do": "insert",
+     "char": "s",
+     "text": "s"
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": "a",
+     "text": "sa"
+    },
+    {
+     "do": "insert",
+     "index": 2,
+     "char": "y",
+     "text": "say"
+    },
+    {
+     "do": "insert",
+     "index": 3,
+     "char": " ",
+     "text": "say "
+    },
+    {
+     "do": "insert",
+     "index": 4,
+     "char": "h",
+     "text": "say h"
+    },
+    {
+     "do": "insert",
+     "index": 5,
+     "char": "e",
+     "text": "say he"
+    },
+    {
+     "do": "insert",
+     "index": 6,
+     "char": "l",
+     "text": "say hel"
+    },
+    {
+     "do": "insert",
+     "index": 7,
+     "char": "l",
+     "text": "say hell"
+    },
+    {
+     "do": "insert",
+     "index": 8,
+     "char": "o",
+     "text": "say hello"
+    },
+    {
+     "do": "insert",
+     "index": 9,
+     "char": " ",
+     "text": "say hello "
+    },
+    {
+     "do": "insert",
+     "index": 10,
+     "char": "w",
+     "text": "say hello w"
+    },
+    {
+     "do": "insert",
+     "index": 11,
+     "char": "o",
+     "text": "say hello wo"
+    },
+    {
+     "do": "insert",
+     "index": 12,
+     "char": "r",
+     "text": "say hello wor"
+    },
+    {
+     "do": "insert",
+     "index": 13,
+     "char": "l",
+     "text": "say hello worl"
+    },
+    {
+     "do": "insert",
+     "index": 14,
+     "char": "d",
+     "text": "say hello world"
+    },
+    {
+     "do": "beginGroup",
+     "text": "say hello world"
+    },
+    {
+     "do": "delete",
+     "index": 4,
+     "text": "say ello world"
+    },
+    {
+     "do": "delete",
+     "index": 4,
+     "text": "say llo world"
+    },
+    {
+     "do": "delete",
+     "index": 4,
+     "text": "say lo world"
+    },
+    {
+     "do": "delete",
+     "index": 4,
+     "text": "say o world"
+    },
+    {
+     "do": "delete",
+     "index": 4,
+     "text": "say  world"
+    },
+    {
+     "do": "endGroup",
+     "text": "say  world"
+    },
+    {
+     "do": "undo",
+     "text": "say hello world"
+    },
+    {
+     "do": "redo",
+     "text": "say  world"
+    },
+    {
+     "do": "undo",
+     "text": "say hello world"
+    }
+   ]
+  },
+  {
+   "name": "undo everything then redo everything",
+   "steps": [
+    {
+     "do": "insert",
+     "char": "h",
+     "text": "h"
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": "e",
+     "text": "he"
+    },
+    {
+     "do": "insert",
+     "index": 2,
+     "char": "l",
+     "text": "hel"
+    },
+    {
+     "do": "insert",
+     "index": 3,
+     "char": "l",
+     "text": "hell"
+    },
+    {
+     "do": "insert",
+     "index": 4,
+     "char": "o",
+     "text": "hello"
+    },
+    {
+     "do": "insert",
+     "index": 5,
+     "char": " ",
+     "text": "hello "
+    },
+    {
+     "do": "insert",
+     "index": 6,
+     "char": "w",
+     "text": "hello w"
+    },
+    {
+     "do": "insert",
+     "index": 7,
+     "char": "o",
+     "text": "hello wo"
+    },
+    {
+     "do": "insert",
+     "index": 8,
+     "char": "r",
+     "text": "hello wor"
+    },
+    {
+     "do": "insert",
+     "index": 9,
+     "char": "l",
+     "text": "hello worl"
+    },
+    {
+     "do": "insert",
+     "index": 10,
+     "char": "d",
+     "text": "hello world"
+    },
+    {
+     "do": "delete",
+     "index": 5,
+     "text": "helloworld"
+    },
+    {
+     "do": "insert",
+     "index": 5,
+     "char": ",",
+     "text": "hello,world"
+    },
+    {
+     "do": "insert",
+     "index": 6,
+     "char": " ",
+     "text": "hello, world"
+    },
+    {
+     "do": "insert",
+     "index": 7,
+     "char": "b",
+     "text": "hello, bworld"
+    },
+    {
+     "do": "insert",
+     "index": 8,
+     "char": "i",
+     "text": "hello, biworld"
+    },
+    {
+     "do": "insert",
+     "index": 9,
+     "char": "g",
+     "text": "hello, bigworld"
+    },
+    {
+     "do": "delete",
+     "text": "ello, bigworld"
+    },
+    {
+     "do": "undo",
+     "text": "hello, bigworld"
+    },
+    {
+     "do": "undo",
+     "text": "hello, biworld"
+    },
+    {
+     "do": "undo",
+     "text": "hello, bworld"
+    },
+    {
+     "do": "undo",
+     "text": "hello, world"
+    },
+    {
+     "do": "undo",
+     "text": "hello,world"
+    },
+    {
+     "do": "undo",
+     "text": "helloworld"
+    },
+    {
+     "do": "undo",
+     "text": "hello world"
+    },
+    {
+     "do": "undo",
+     "text": "hello worl"
+    },
+    {
+     "do": "undo",
+     "text": "hello wor"
+    },
+    {
+     "do": "undo",
+     "text": "hello wo"
+    },
+    {
+     "do": "undo",
+     "text": "hello w"
+    },
+    {
+     "do": "undo",
+     "text": "hello "
+    },
+    {
+     "do": "undo",
+     "text": "hello"
+    },
+    {
+     "do": "undo",
+     "text": "hell"
+    },
+    {
+     "do": "undo",
+     "text": "hel"
+    },
+    {
+     "do": "undo",
+     "text": "he"
+    },
+    {
+     "do": "undo",
+     "text": "h"
+    },
+    {
+     "do": "undo",
+     "text": ""
+    },
+    {
+     "do": "redo",
+     "text": "h"
+    },
+    {
+     "do": "redo",
+     "text": "he"
+    },
+    {
+     "do": "redo",
+     "text": "hel"
+    },
+    {
+     "do": "redo",
+     "text": "hell"
+    },
+    {
+     "do": "redo",
+     "text": "hello"
+    },
+    {
+     "do": "redo",
+     "text": "hello "
+    },
+    {
+     "do": "redo",
+     "text": "hello w"
+    },
+    {
+     "do": "redo",
+     "text": "hello wo"
+    },
+    {
+     "do": "redo",
+     "text": "hello wor"
+    },
+    {
+     "do": "redo",
+     "text": "hello worl"
+    },
+    {
+     "do": "redo",
+     "text": "hello world"
+    },
+    {
+     "do": "redo",
+     "text": "helloworld"
+    },
+    {
+     "do": "redo",
+     "text": "hello,world"
+    },
+    {
+     "do": "redo",
+     "text": "hello, world"
+    },
+    {
+     "do": "redo",
+     "text": "hello, bworld"
+    },
+    {
+     "do": "redo",
+     "text": "hello, biworld"
+    },
+    {
+     "do": "redo",
+     "text": "hello, bigworld"
+    },
+    {
+     "do": "redo",
+     "text": "ello, bigworld"
+    }
+   ]
+  },
+  {
+   "name": "multi-byte characters",
+   "steps": [
+    {
+     "do": "insert",
+     "char": "h",
+     "text": "h"
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": "é",
+     "text": "hé"
+    },
+    {
+     "do": "insert",
+     "index": 2,
+     "char": "l",
+     "text": "hél"
+    },
+    {
+     "do": "insert",
+     "index": 3,
+     "char": "l",
+     "text": "héll"
+    },
+    {
+     "do": "insert",
+     "index": 4,
+     "char": "o",
+     "text": "héllo"
+    },
+    {
+     "do": "insert",
+     "index": 5,
+     "char": " ",
+     "text": "héllo "
+    },
+    {
+     "do": "insert",
+     "index": 6,
+     "char": "世",
+     "text": "héllo 世"
+    },
+    {
+     "do": "insert",
+     "index": 7,
+     "char": "界",
+     "text": "héllo 世界"
+    },
+    {
+     "do": "delete",
+     "index": 1,
+     "text": "hllo 世界"
+    },
+    {
+     "do": "delete",
+     "index": 5,
+     "text": "hllo 界"
+    },
+    {
+     "do": "undo",
+     "text": "hllo 世界"
+    },
+    {
+     "do": "undo",
+     "text": "héllo 世界"
+    },
+    {
+     "do": "redo",
+     "text": "hllo 世界"
+    },
+    {
+     "do": "redo",
+     "text": "hllo 界"
+    }
+   ]
+  },
+  {
+   "name": "undo and redo with nothing to do",
+   "steps": [
+    {
+     "do": "undo",
+     "text": ""
+    },
+    {
+     "do": "redo",
+     "text": ""
+    },
+    {
+     "do": "insert",
+     "char": "x",
+     "text": "x"
+    },
+    {
+     "do": "redo",
+     "text": "x"
+    },
+    {
+     "do": "undo",
+     "text": ""
+    },
+    {
+     "do": "undo",
+     "text": ""
+    },
+    {
+     "do": "redo",
+     "text": "x"
+    },
+    {
+     "do": "redo",
+     "text": "x"
+    }
+   ]
+  },
+  {
+   "name": "random session, seed 1",
+   "steps": [
+    {
+     "do": "redo",
+     "text": ""
+    },
+    {
+     "do": "redo",
+     "text": ""
+    },
+    {
+     "do": "undo",
+     "text": ""
+    },
+    {
+     "do": "redo",
+     "text": ""
+    },
+    {
+     "do": "insert",
+     "char": " ",
+     "text": " "
+    },
+    {
+     "do": "delete",
+     "text": ""
+    },
+    {
+     "do": "beginGroup",
+     "text": ""
+    },
+    {
+     "do": "insert",
+     "char": "f",
+     "text": "f"
+    },
+    {
+     "do": "insert",
+     "char": "d",
+     "text": "df"
+    },
+    {
+     "do": "delete",
+     "index": 1,
+     "text": "d"
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": "g",
+     "text": "dg"
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": "d",
+     "text": "ddg"
+    },
+    {
+     "do": "delete",
+     "index": 1,
+     "text": "dg"
+    },
+    {
+     "do": "redo",
+     "text": "dg"
+    },
+    {
+     "do": "redo",
+     "text": "dg"
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": "a",
+     "text": "dag"
+    },
+    {
+     "do": "redo",
+     "text": "dag"
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": " ",
+     "text": "d ag"
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": "é",
+     "text": "dé ag"
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": "ü",
+     "text": "düé ag"
+    },
+    {
+     "do": "endGroup",
+     "text": "düé ag"
+    },
+    {
+     "do": "undo",
+     "text": ""
+    },
+    {
+     "do": "insert",
+     "char": "ü",
+     "text": "ü"
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": "é",
+     "text": "üé"
+    },
+    {
+     "do": "delete",
+     "index": 1,
+     "text": "ü"
+    },
+    {
+     "do": "redo",
+     "text": "ü"
+    },
+    {
+     "do": "beginGroup",
+     "text": "ü"
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": " ",
+     "text": "ü "
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": "世",
+     "text": "ü世 "
+    },
+    {
+     "do": "delete",
+     "text": "世 "
+    },
+    {
+     "do": "insert",
+     "char": "ü",
+     "text": "ü世 "
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": "c",
+     "text": "üc世 "
+    },
+    {
+     "do": "redo",
+     "text": "üc世 "
+    },
+    {
+     "do": "delete",
+     "index": 3,
+     "text": "üc世"
+    },
+    {
+     "do": "undo",
+     "text": "ü"
+    },
+    {
+     "do": "insert",
+     "char": "d",
+     "text": "dü"
+    },
+    {
+     "do": "endGroup",
+     "text": "dü"
+    },
+    {
+     "do": "undo",
+     "text": "ü"
+    },
+    {
+     "do": "undo",
+     "text": "üé"
+    }
+   ]
+  },
+  {
+   "name": "random session, seed 2",
+   "steps": [
+    {
+     "do": "redo",
+     "text": ""
+    },
+    {
+     "do": "redo",
+     "text": ""
+    },
+    {
+     "do": "beginGroup",
+     "text": ""
+    },
+    {
+     "do": "insert",
+     "char": "ü",
+     "text": "ü"
+    },
+    {
+     "do": "undo",
+     "text": ""
+    },
+    {
+     "do": "insert",
+     "char": "c",
+     "text": "c"
+    },
+    {
+     "do": "undo",
+     "text": ""
+    },
+    {
+     "do": "insert",
+     "char": "世",
+     "text": "世"
+    },
+    {
+     "do": "insert",
+     "char": "b",
+     "text": "b世"
+    },
+    {
+     "do": "delete",
+     "text": "世"
+    },
+    {
+     "do": "redo",
+     "text": "世"
+    },
+    {
+     "do": "insert",
+     "char": "g",
+     "text": "g世"
+    },
+    {
+     "do": "undo",
+     "text": ""
+    },
+    {
+     "do": "insert",
+     "char": "a",
+     "text": "a"
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": "ü",
+     "text": "aü"
+    },
+    {
+     "do": "redo",
+     "text": "aü"
+    },
+    {
+     "do": "delete",
+     "index": 1,
+     "text": "a"
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": "b",
+     "text": "ab"
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": "b",
+     "text": "abb"
+    },
+    {
+     "do": "insert",
+     "char": "ü",
+     "text": "üabb"
+    },
+    {
+     "do": "undo",
+     "text": ""
+    },
+    {
+     "do": "insert",
+     "char": "h",
+     "text": "h"
+    },
+    {
+     "do": "delete",
+     "text": ""
+    },
+    {
+     "do": "undo",
+     "text": ""
+    },
+    {
+     "do": "endGroup",
+     "text": ""
+    },
+    {
+     "do": "undo",
+     "text": ""
+    },
+    {
+     "do": "redo",
+     "text": ""
+    },
+    {
+     "do": "beginGroup",
+     "text": ""
+    },
+    {
+     "do": "insert",
+     "char": "d",
+     "text": "d"
+    },
+    {
+     "do": "undo",
+     "text": ""
+    },
+    {
+     "do": "insert",
+     "char": "a",
+     "text": "a"
+    },
+    {
+     "do": "redo",
+     "text": "a"
+    },
+    {
+     "do": "insert",
+     "char": "c",
+     "text": "ca"
+    },
+    {
+     "do": "delete",
+     "text": "a"
+    },
+    {
+     "do": "redo",
+     "text": "a"
+    },
+    {
+     "do": "insert",
+     "char": "f",
+     "text": "fa"
+    },
+    {
+     "do": "delete",
+     "index": 1,
+     "text": "f"
+    },
+    {
+     "do": "endGroup",
+     "text": "f"
+    }
+   ]
+  },
+  {
+   "name": "random session, seed 3",
+   "steps": [
+    {
+     "do": "insert",
+     "char": "a",
+     "text": "a"
+    },
+    {
+     "do": "delete",
+     "text": ""
+    },
+    {
+     "do": "redo",
+     "text": ""
+    },
+    {
+     "do": "insert",
+     "char": "a",
+     "text": "a"
+    },
+    {
+     "do": "delete",
+     "text": ""
+    },
+    {
+     "do": "insert",
+     "char": "h",
+     "text": "h"
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": "g",
+     "text": "hg"
+    },
+    {
+     "do": "redo",
+     "text": "hg"
+    },
+    {
+     "do": "undo",
+     "text": "h"
+    },
+    {
+     "do": "redo",
+     "text": "hg"
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": "f",
+     "text": "hfg"
+    },
+    {
+     "do": "delete",
+     "index": 1,
+     "text": "hg"
+    },
+    {
+     "do": "delete",
+     "index": 1,
+     "text": "h"
+    },
+    {
+     "do": "delete",
+     "text": ""
+    },
+    {
+     "do": "undo",
+     "text": "h"
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": "g",
+     "text": "hg"
+    },
+    {
+     "do": "delete",
+     "text": "g"
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": "f",
+     "text": "gf"
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": "f",
+     "text": "gff"
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": " ",
+     "text": "g ff"
+    },
+    {
+     "do": "redo",
+     "text": "g ff"
+    },
+    {
+     "do": "insert",
+     "index": 4,
+     "char": "世",
+     "text": "g ff世"
+    },
+    {
+     "do": "insert",
+     "char": "c",
+     "text": "cg ff世"
+    },
+    {
+     "do": "undo",
+     "text": "g ff世"
+    },
+    {
+     "do": "insert",
+     "index": 4,
+     "char": "é",
+     "text": "g ffé世"
+    },
+    {
+     "do": "delete",
+     "text": " ffé世"
+    },
+    {
+     "do": "beginGroup",
+     "text": " ffé世"
+    },
+    {
+     "do": "endGroup",
+     "text": " ffé世"
+    },
+    {
+     "do": "insert",
+     "index": 4,
+     "char": "é",
+     "text": " fféé世"
+    },
+    {
+     "do": "insert",
+     "index": 6,
+     "char": "a",
+     "text": " fféé世a"
+    },
+    {
+     "do": "insert",
+     "index": 3,
+     "char": "d",
+     "text": " ffdéé世a"
+    },
+    {
+     "do": "insert",
+     "index": 7,
+     "char": "h",
+     "text": " ffdéé世ha"
+    },
+    {
+     "do": "undo",
+     "text": " ffdéé世a"
+    },
+    {
+     "do": "insert",
+     "index": 8,
+     "char": "d",
+     "text": " ffdéé世ad"
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": "c",
+     "text": " cffdéé世ad"
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": "c",
+     "text": " ccffdéé世ad"
+    },
+    {
+     "do": "delete",
+     "index": 4,
+     "text": " ccfdéé世ad"
+    },
+    {
+     "do": "undo",
+     "text": " ccffdéé世ad"
+    },
+    {
+     "do": "insert",
+     "index": 6,
+     "char": "e",
+     "text": " ccffdeéé世ad"
+    },
+    {
+     "do": "redo",
+     "text": " ccffdeéé世ad"
+    }
+   ]
+  },
+  {
+   "name": "random session, seed 4",
+   "steps": [
+    {
+     "do": "insert",
+     "char": "b",
+     "text": "b"
+    },
+    {
+     "do": "undo",
+     "text": ""
+    },
+    {
+     "do": "insert",
+     "char": "e",
+     "text": "e"
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": "a",
+     "text": "ea"
+    },
+    {
+     "do": "insert",
+     "char": "d",
+     "text": "dea"
+    },
+    {
+     "do": "beginGroup",
+     "text": "dea"
+    },
+    {
+     "do": "redo",
+     "text": "dea"
+    },
+    {
+     "do": "delete",
+     "index": 2,
+     "text": "de"
+    },
+    {
+     "do": "redo",
+     "text": "de"
+    },
+    {
+     "do": "delete",
+     "text": "e"
+    },
+    {
+     "do": "redo",
+     "text": "e"
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": "e",
+     "text": "ee"
+    },
+    {
+     "do": "delete",
+     "text": "e"
+    },
+    {
+     "do": "delete",
+     "text": ""
+    },
+    {
+     "do": "endGroup",
+     "text": ""
+    },
+    {
+     "do": "undo",
+     "text": "dea"
+    },
+    {
+     "do": "delete",
+     "index": 2,
+     "text": "de"
+    },
+    {
+     "do": "insert",
+     "char": "h",
+     "text": "hde"
+    },
+    {
+     "do": "undo",
+     "text": "de"
+    },
+    {
+     "do": "insert",
+     "char": "c",
+     "text": "cde"
+    },
+    {
+     "do": "redo",
+     "text": "cde"
+    },
+    {
+     "do": "delete",
+     "index": 1,
+     "text": "ce"
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": "b",
+     "text": "cbe"
+    },
+    {
+     "do": "beginGroup",
+     "text": "cbe"
+    },
+    {
+     "do": "endGroup",
+     "text": "cbe"
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": "g",
+     "text": "cgbe"
+    },
+    {
+     "do": "insert",
+     "index": 2,
+     "char": "e",
+     "text": "cgebe"
+    },
+    {
+     "do": "undo",
+     "text": "cgbe"
+    },
+    {
+     "do": "delete",
+     "index": 3,
+     "text": "cgb"
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": " ",
+     "text": "c gb"
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": "g",
+     "text": "cg gb"
+    },
+    {
+     "do": "delete",
+     "index": 1,
+     "text": "c gb"
+    },
+    {
+     "do": "redo",
+     "text": "c gb"
+    },
+    {
+     "do": "delete",
+     "index": 1,
+     "text": "cgb"
+    },
+    {
+     "do": "insert",
+     "char": "c",
+     "text": "ccgb"
+    },
+    {
+     "do": "undo",
+     "text": "cgb"
+    },
+    {
+     "do": "undo",
+     "text": "c gb"
+    },
+    {
+     "do": "redo",
+     "text": "cgb"
+    },
+    {
+     "do": "insert",
+     "index": 3,
+     "char": "d",
+     "text": "cgbd"
+    }
+   ]
+  },
+  {
+   "name": "random session, seed 5",
+   "steps": [
+    {
+     "do": "insert",
+     "char": "b",
+     "text": "b"
+    },
+    {
+     "do": "redo",
+     "text": "b"
+    },
+    {
+     "do": "redo",
+     "text": "b"
+    },
+    {
+     "do": "undo",
+     "text": ""
+    },
+    {
+     "do": "redo",
+     "text": "b"
+    },
+    {
+     "do": "delete",
+     "text": ""
+    },
+    {
+     "do": "insert",
+     "char": "a",
+     "text": "a"
+    },
+    {
+     "do": "insert",
+     "char": "c",
+     "text": "ca"
+    },
+    {
+     "do": "redo",
+     "text": "ca"
+    },
+    {
+     "do": "delete",
+     "index": 1,
+     "text": "c"
+    },
+    {
+     "do": "delete",
+     "text": ""
+    },
+    {
+     "do": "redo",
+     "text": ""
+    },
+    {
+     "do": "insert",
+     "char": " ",
+     "text": " "
+    },
+    {
+     "do": "delete",
+     "text": ""
+    },
+    {
+     "do": "beginGroup",
+     "text": ""
+    },
+    {
+     "do": "insert",
+     "char": "h",
+     "text": "h"
+    },
+    {
+     "do": "insert",
+     "char": "b",
+     "text": "bh"
+    },
+    {
+     "do": "redo",
+     "text": "bh"
+    },
+    {
+     "do": "insert",
+     "index": 2,
+     "char": "f",
+     "text": "bhf"
+    },
+    {
+     "do": "delete",
+     "index": 1,
+     "text": "bf"
+    },
+    {
+     "do": "insert",
+     "index": 2,
+     "char": "ü",
+     "text": "bfü"
+    },
+    {
+     "do": "insert",
+     "char": "ü",
+     "text": "übfü"
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": "h",
+     "text": "ühbfü"
+    },
+    {
+     "do": "insert",
+     "char": "世",
+     "text": "世ühbfü"
+    },
+    {
+     "do": "undo",
+     "text": ""
+    },
+    {
+     "do": "insert",
+     "char": "d",
+     "text": "d"
+    },
+    {
+     "do": "insert",
+     "char": "a",
+     "text": "ad"
+    },
+    {
+     "do": "delete",
+     "text": "d"
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": "g",
+     "text": "dg"
+    },
+    {
+     "do": "endGroup",
+     "text": "dg"
+    },
+    {
+     "do": "insert",
+     "char": "b",
+     "text": "bdg"
+    },
+    {
+     "do": "insert",
+     "char": "b",
+     "text": "bbdg"
+    },
+    {
+     "do": "beginGroup",
+     "text": "bbdg"
+    },
+    {
+     "do": "insert",
+     "index": 4,
+     "char": "f",
+     "text": "bbdgf"
+    },
+    {
+     "do": "insert",
+     "index": 4,
+     "char": "b",
+     "text": "bbdgbf"
+    },
+    {
+     "do": "insert",
+     "index": 5,
+     "char": "e",
+     "text": "bbdgbef"
+    },
+    {
+     "do": "delete",
+     "index": 4,
+     "text": "bbdgef"
+    },
+    {
+     "do": "undo",
+     "text": "bbdg"
+    },
+    {
+     "do": "redo",
+     "text": "bbdgef"
+    },
+    {
+     "do": "insert",
+     "char": "ü",
+     "text": "übbdgef"
+    },
+    {
+     "do": "endGroup",
+     "text": "übbdgef"
+    }
+   ]
+  },
+  {
+   "name": "random session, seed 6",
+   "steps": [
+    {
+     "do": "insert",
+     "char": "ü",
+     "text": "ü"
+    },
+    {
+     "do": "redo",
+     "text": "ü"
+    },
+    {
+     "do": "insert",
+     "char": "g",
+     "text": "gü"
+    },
+    {
+     "do": "insert",
+     "char": "é",
+     "text": "égü"
+    },
+    {
+     "do": "redo",
+     "text": "égü"
+    },
+    {
+     "do": "redo",
+     "text": "égü"
+    },
+    {
+     "do": "undo",
+     "text": "gü"
+    },
+    {
+     "do": "insert",
+     "index": 2,
+     "char": " ",
+     "text": "gü "
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": "b",
+     "text": "gbü "
+    },
+    {
+     "do": "redo",
+     "text": "gbü "
+    },
+    {
+     "do": "delete",
+     "index": 2,
+     "text": "gb "
+    },
+    {
+     "do": "insert",
+     "index": 2,
+     "char": "a",
+     "text": "gba "
+    },
+    {
+     "do": "delete",
+     "index": 2,
+     "text": "gb "
+    },
+    {
+     "do": "insert",
+     "index": 2,
+     "char": "g",
+     "text": "gbg "
+    },
+    {
+     "do": "insert",
+     "index": 3,
+     "char": "g",
+     "text": "gbgg "
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": "b",
+     "text": "gbbgg "
+    },
+    {
+     "do": "insert",
+     "index": 2,
+     "char": "ü",
+     "text": "gbübgg "
+    },
+    {
+     "do": "insert",
+     "index": 7,
+     "char": "h",
+     "text": "gbübgg h"
+    },
+    {
+     "do": "insert",
+     "index": 3,
+     "char": " ",
+     "text": "gbü bgg h"
+    },
+    {
+     "do": "insert",
+     "index": 2,
+     "char": "e",
+     "text": "gbeü bgg h"
+    },
+    {
+     "do": "insert",
+     "index": 4,
+     "char": "d",
+     "text": "gbeüd bgg h"
+    },
+    {
+     "do": "undo",
+     "text": "gbeü bgg h"
+    },
+    {
+     "do": "undo",
+     "text": "gbü bgg h"
+    },
+    {
+     "do": "delete",
+     "index": 8,
+     "text": "gbü bgg "
+    },
+    {
+     "do": "insert",
+     "index": 3,
+     "char": "a",
+     "text": "gbüa bgg "
+    },
+    {
+     "do": "delete",
+     "index": 1,
+     "text": "güa bgg "
+    },
+    {
+     "do": "redo",
+     "text": "güa bgg "
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": "a",
+     "text": "gaüa bgg "
+    },
+    {
+     "do": "redo",
+     "text": "gaüa bgg "
+    },
+    {
+     "do": "insert",
+     "index": 8,
+     "char": "d",
+     "text": "gaüa bggd "
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": "ü",
+     "text": "güaüa bggd "
+    },
+    {
+     "do": "insert",
+     "index": 10,
+     "char": "世",
+     "text": "güaüa bggd世 "
+    },
+    {
+     "do": "delete",
+     "index": 7,
+     "text": "güaüa bgd世 "
+    },
+    {
+     "do": "insert",
+     "index": 5,
+     "char": "h",
+     "text": "güaüah bgd世 "
+    },
+    {
+     "do": "insert",
+     "index": 7,
+     "char": "f",
+     "text": "güaüah fbgd世 "
+    },
+    {
+     "do": "delete",
+     "index": 3,
+     "text": "güaah fbgd世 "
+    },
+    {
+     "do": "undo",
+     "text": "güaüah fbgd世 "
+    },
+    {
+     "do": "delete",
+     "index": 1,
+     "text": "gaüah fbgd世 "
+    },
+    {
+     "do": "delete",
+     "text": "aüah fbgd世 "
+    }
+   ]
+  },
+  {
+   "name": "random session, seed 7",
+   "steps": [
+    {
+     "do": "redo",
+     "text": ""
+    },
+    {
+     "do": "undo",
+     "text": ""
+    },
+    {
+     "do": "undo",
+     "text": ""
+    },
+    {
+     "do": "insert",
+     "char": "e",
+     "text": "e"
+    },
+    {
+     "do": "insert",
+     "char": "a",
+     "text": "ae"
+    },
+    {
+     "do": "undo",
+     "text": "e"
+    },
+    {
+     "do": "redo",
+     "text": "ae"
+    },
+    {
+     "do": "undo",
+     "text": "e"
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": " ",
+     "text": "e "
+    },
+    {
+     "do": "insert",
+     "char": "f",
+     "text": "fe "
+    },
+    {
+     "do": "insert",
+     "char": "g",
+     "text": "gfe "
+    },
+    {
+     "do": "delete",
+     "index": 3,
+     "text": "gfe"
+    },
+    {
+     "do": "redo",
+     "text": "gfe"
+    },
+    {
+     "do": "insert",
+     "index": 3,
+     "char": "f",
+     "text": "gfef"
+    },
+    {
+     "do": "undo",
+     "text": "gfe"
+    },
+    {
+     "do": "delete",
+     "text": "fe"
+    },
+    {
+     "do": "undo",
+     "text": "gfe"
+    },
+    {
+     "do": "insert",
+     "index": 3,
+     "char": "世",
+     "text": "gfe世"
+    },
+    {
+     "do": "redo",
+     "text": "gfe世"
+    },
+    {
+     "do": "delete",
+     "index": 1,
+     "text": "ge世"
+    },
+    {
+     "do": "beginGroup",
+     "text": "ge世"
+    },
+    {
+     "do": "redo",
+     "text": "ge世"
+    },
+    {
+     "do": "delete",
+     "index": 1,
+     "text": "g世"
+    },
+    {
+     "do": "undo",
+     "text": "ge世"
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": " ",
+     "text": "g e世"
+    },
+    {
+     "do": "redo",
+     "text": "g e世"
+    },
+    {
+     "do": "undo",
+     "text": "ge世"
+    },
+    {
+     "do": "undo",
+     "text": "gfe世"
+    },
+    {
+     "do": "redo",
+     "text": "ge世"
+    },
+    {
+     "do": "endGroup",
+     "text": "ge世"
+    },
+    {
+     "do": "insert",
+     "char": "c",
+     "text": "cge世"
+    },
+    {
+     "do": "delete",
+     "index": 2,
+     "text": "cg世"
+    },
+    {
+     "do": "beginGroup",
+     "text": "cg世"
+    },
+    {
+     "do": "delete",
+     "index": 2,
+     "text": "cg"
+    },
+    {
+     "do": "insert",
+     "char": "c",
+     "text": "ccg"
+    },
+    {
+     "do": "delete",
+     "text": "cg"
+    },
+    {
+     "do": "undo",
+     "text": "cg世"
+    },
+    {
+     "do": "insert",
+     "char": "f",
+     "text": "fcg世"
+    },
+    {
+     "do": "insert",
+     "index": 2,
+     "char": "世",
+     "text": "fc世g世"
+    },
+    {
+     "do": "endGroup",
+     "text": "fc世g世"
+    }
+   ]
+  },
+  {
+   "name": "random session, seed 8",
+   "steps": [
+    {
+     "do": "redo",
+     "text": ""
+    },
+    {
+     "do": "undo",
+     "text": ""
+    },
+    {
+     "do": "undo",
+     "text": ""
+    },
+    {
+     "do": "beginGroup",
+     "text": ""
+    },
+    {
+     "do": "insert",
+     "char": "é",
+     "text": "é"
+    },
+    {
+     "do": "delete",
+     "text": ""
+    },
+    {
+     "do": "insert",
+     "char": " ",
+     "text": " "
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": "d",
+     "text": " d"
+    },
+    {
+     "do": "redo",
+     "text": " d"
+    },
+    {
+     "do": "endGroup",
+     "text": " d"
+    },
+    {
+     "do": "redo",
+     "text": " d"
+    },
+    {
+     "do": "redo",
+     "text": " d"
+    },
+    {
+     "do": "delete",
+     "text": "d"
+    },
+    {
+     "do": "undo",
+     "text": " d"
+    },
+    {
+     "do": "insert",
+     "index": 2,
+     "char": "ü",
+     "text": " dü"
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": " ",
+     "text": "  dü"
+    },
+    {
+     "do": "insert",
+     "index": 4,
+     "char": "ü",
+     "text": "  düü"
+    },
+    {
+     "do": "insert",
+     "index": 5,
+     "char": "e",
+     "text": "  düüe"
+    },
+    {
+     "do": "insert",
+     "index": 3,
+     "char": "c",
+     "text": "  dcüüe"
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": "h",
+     "text": " h dcüüe"
+    },
+    {
+     "do": "redo",
+     "text": " h dcüüe"
+    },
+    {
+     "do": "redo",
+     "text": " h dcüüe"
+    },
+    {
+     "do": "insert",
+     "index": 6,
+     "char": " ",
+     "text": " h dcü üe"
+    },
+    {
+     "do": "undo",
+     "text": " h dcüüe"
+    },
+    {
+     "do": "insert",
+     "index": 3,
+     "char": "e",
+     "text": " h edcüüe"
+    },
+    {
+     "do": "redo",
+     "text": " h edcüüe"
+    },
+    {
+     "do": "undo",
+     "text": " h dcüüe"
+    },
+    {
+     "do": "delete",
+     "index": 6,
+     "text": " h dcüe"
+    },
+    {
+     "do": "redo",
+     "text": " h dcüe"
+    },
+    {
+     "do": "undo",
+     "text": " h dcüüe"
+    },
+    {
+     "do": "insert",
+     "index": 7,
+     "char": "d",
+     "text": " h dcüüde"
+    },
+    {
+     "do": "insert",
+     "index": 9,
+     "char": "a",
+     "text": " h dcüüdea"
+    },
+    {
+     "do": "undo",
+     "text": " h dcüüde"
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": "世",
+     "text": " 世h dcüüde"
+    },
+    {
+     "do": "undo",
+     "text": " h dcüüde"
+    },
+    {
+     "do": "redo",
+     "text": " 世h dcüüde"
+    },
+    {
+     "do": "delete",
+     "index": 8,
+     "text": " 世h dcüüe"
+    },
+    {
+     "do": "undo",
+     "text": " 世h dcüüde"
+    },
+    {
+     "do": "insert",
+     "index": 4,
+     "char": "g",
+     "text": " 世h gdcüüde"
+    }
+   ]
+  },
+  {
+   "name": "random session, seed 9",
+   "steps": [
+    {
+     "do": "insert",
+     "char": "ü",
+     "text": "ü"
+    },
+    {
+     "do": "redo",
+     "text": "ü"
+    },
+    {
+     "do": "delete",
+     "text": ""
+    },
+    {
+     "do": "undo",
+     "text": "ü"
+    },
+    {
+     "do": "delete",
+     "text": ""
+    },
+    {
+     "do": "beginGroup",
+     "text": ""
+    },
+    {
+     "do": "insert",
+     "char": "f",
+     "text": "f"
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": "c",
+     "text": "fc"
+    },
+    {
+     "do": "insert",
+     "index": 2,
+     "char": " ",
+     "text": "fc "
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": "d",
+     "text": "fdc "
+    },
+    {
+     "do": "insert",
+     "index": 3,
+     "char": "h",
+     "text": "fdch "
+    },
+    {
+     "do": "insert",
+     "index": 4,
+     "char": "e",
+     "text": "fdche "
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": "g",
+     "text": "fgdche "
+    },
+    {
+     "do": "delete",
+     "text": "gdche "
+    },
+    {
+     "do": "insert",
+     "char": "e",
+     "text": "egdche "
+    },
+    {
+     "do": "delete",
+     "index": 3,
+     "text": "egdhe "
+    },
+    {
+     "do": "undo",
+     "text": ""
+    },
+    {
+     "do": "insert",
+     "char": "f",
+     "text": "f"
+    },
+    {
+     "do": "insert",
+     "char": "b",
+     "text": "bf"
+    },
+    {
+     "do": "insert",
+     "index": 2,
+     "char": "世",
+     "text": "bf世"
+    },
+    {
+     "do": "delete",
+     "text": "f世"
+    },
+    {
+     "do": "redo",
+     "text": "f世"
+    },
+    {
+     "do": "insert",
+     "char": "ü",
+     "text": "üf世"
+    },
+    {
+     "do": "undo",
+     "text": ""
+    },
+    {
+     "do": "endGroup",
+     "text": ""
+    },
+    {
+     "do": "redo",
+     "text": "üf世"
+    },
+    {
+     "do": "delete",
+     "index": 2,
+     "text": "üf"
+    },
+    {
+     "do": "redo",
+     "text": "üf"
+    },
+    {
+     "do": "delete",
+     "index": 1,
+     "text": "ü"
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": " ",
+     "text": "ü "
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": "d",
+     "text": "üd "
+    },
+    {
+     "do": "delete",
+     "index": 2,
+     "text": "üd"
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": "e",
+     "text": "üed"
+    },
+    {
+     "do": "delete",
+     "index": 2,
+     "text": "üe"
+    },
+    {
+     "do": "insert",
+     "char": "f",
+     "text": "füe"
+    },
+    {
+     "do": "undo",
+     "text": "üe"
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": "ü",
+     "text": "üüe"
+    },
+    {
+     "do": "insert",
+     "index": 2,
+     "char": " ",
+     "text": "üü e"
+    },
+    {
+     "do": "redo",
+     "text": "üü e"
+    },
+    {
+     "do": "redo",
+     "text": "üü e"
+    }
+   ]
+  },
+  {
+   "name": "random session, seed 10",
+   "steps": [
+    {
+     "do": "undo",
+     "text": ""
+    },
+    {
+     "do": "insert",
+     "char": "e",
+     "text": "e"
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": "世",
+     "text": "e世"
+    },
+    {
+     "do": "insert",
+     "char": "é",
+     "text": "ée世"
+    },
+    {
+     "do": "insert",
+     "index": 3,
+     "char": "e",
+     "text": "ée世e"
+    },
+    {
+     "do": "beginGroup",
+     "text": "ée世e"
+    },
+    {
+     "do": "undo",
+     "text": "ée世"
+    },
+    {
+     "do": "delete",
+     "index": 2,
+     "text": "ée"
+    },
+    {
+     "do": "redo",
+     "text": "ée"
+    },
+    {
+     "do": "insert",
+     "char": "a",
+     "text": "aée"
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": "世",
+     "text": "a世ée"
+    },
+    {
+     "do": "redo",
+     "text": "a世ée"
+    },
+    {
+     "do": "endGroup",
+     "text": "a世ée"
+    },
+    {
+     "do": "delete",
+     "index": 2,
+     "text": "a世e"
+    },
+    {
+     "do": "beginGroup",
+     "text": "a世e"
+    },
+    {
+     "do": "redo",
+     "text": "a世e"
+    },
+    {
+     "do": "delete",
+     "text": "世e"
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": "b",
+     "text": "世be"
+    },
+    {
+     "do": "delete",
+     "index": 1,
+     "text": "世e"
+    },
+    {
+     "do": "delete",
+     "index": 1,
+     "text": "世"
+    },
+    {
+     "do": "redo",
+     "text": "世"
+    },
+    {
+     "do": "delete",
+     "text": ""
+    },
+    {
+     "do": "insert",
+     "char": "世",
+     "text": "世"
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": "b",
+     "text": "世b"
+    },
+    {
+     "do": "undo",
+     "text": "a世e"
+    },
+    {
+     "do": "insert",
+     "index": 3,
+     "char": "世",
+     "text": "a世e世"
+    },
+    {
+     "do": "insert",
+     "index": 2,
+     "char": " ",
+     "text": "a世 e世"
+    },
+    {
+     "do": "redo",
+     "text": "a世 e世"
+    },
+    {
+     "do": "delete",
+     "index": 2,
+     "text": "a世e世"
+    },
+    {
+     "do": "endGroup",
+     "text": "a世e世"
+    },
+    {
+     "do": "insert",
+     "index": 4,
+     "char": " ",
+     "text": "a世e世 "
+    },
+    {
+     "do": "insert",
+     "char": " ",
+     "text": " a世e世 "
+    },
+    {
+     "do": "undo",
+     "text": "a世e世 "
+    },
+    {
+     "do": "insert",
+     "index": 2,
+     "char": "ü",
+     "text": "a世üe世 "
+    },
+    {
+     "do": "delete",
+     "index": 5,
+     "text": "a世üe世"
+    },
+    {
+     "do": "delete",
+     "index": 4,
+     "text": "a世üe"
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": "é",
+     "text": "aé世üe"
+    },
+    {
+     "do": "beginGroup",
+     "text": "aé世üe"
+    },
+    {
+     "do": "endGroup",
+     "text": "aé世üe"
+    }
+   ]
+  },
+  {
+   "name": "random session, seed 11",
+   "steps": [
+    {
+     "do": "undo",
+     "text": ""
+    },
+    {
+     "do": "insert",
+     "char": "c",
+     "text": "c"
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": "世",
+     "text": "c世"
+    },
+    {
+     "do": "redo",
+     "text": "c世"
+    },
+    {
+     "do": "insert",
+     "index": 2,
+     "char": "b",
+     "text": "c世b"
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": "ü",
+     "text": "cü世b"
+    },
+    {
+     "do": "insert",
+     "char": "a",
+     "text": "acü世b"
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": "世",
+     "text": "a世cü世b"
+    },
+    {
+     "do": "insert",
+     "index": 5,
+     "char": "g",
+     "text": "a世cü世gb"
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": "b",
+     "text": "ab世cü世gb"
+    },
+    {
+     "do": "delete",
+     "index": 4,
+     "text": "ab世c世gb"
+    },
+    {
+     "do": "undo",
+     "text": "ab世cü世gb"
+    },
+    {
+     "do": "redo",
+     "text": "ab世c世gb"
+    },
+    {
+     "do": "beginGroup",
+     "text": "ab世c世gb"
+    },
+    {
+     "do": "undo",
+     "text": "ab世cü世gb"
+    },
+    {
+     "do": "insert",
+     "index": 2,
+     "char": "c",
+     "text": "abc世cü世gb"
+    },
+    {
+     "do": "delete",
+     "index": 2,
+     "text": "ab世cü世gb"
+    },
+    {
+     "do": "delete",
+     "index": 4,
+     "text": "ab世c世gb"
+    },
+    {
+     "do": "insert",
+     "index": 4,
+     "char": "b",
+     "text": "ab世cb世gb"
+    },
+    {
+     "do": "insert",
+     "char": "d",
+     "text": "dab世cb世gb"
+    },
+    {
+     "do": "delete",
+     "index": 6,
+     "text": "dab世cbgb"
+    },
+    {
+     "do": "redo",
+     "text": "dab世cbgb"
+    },
+    {
+     "do": "insert",
+     "index": 4,
+     "char": "e",
+     "text": "dab世ecbgb"
+    },
+    {
+     "do": "insert",
+     "index": 8,
+     "char": "h",
+     "text": "dab世ecbghb"
+    },
+    {
+     "do": "endGroup",
+     "text": "dab世ecbghb"
+    },
+    {
+     "do": "delete",
+     "index": 2,
+     "text": "da世ecbghb"
+    },
+    {
+     "do": "undo",
+     "text": "dab世ecbghb"
+    },
+    {
+     "do": "delete",
+     "index": 2,
+     "text": "da世ecbghb"
+    },
+    {
+     "do": "delete",
+     "index": 8,
+     "text": "da世ecbgh"
+    },
+    {
+     "do": "undo",
+     "text": "da世ecbghb"
+    },
+    {
+     "do": "undo",
+     "text": "dab世ecbghb"
+    },
+    {
+     "do": "undo",
+     "text": "ab世cü世gb"
+    },
+    {
+     "do": "delete",
+     "text": "b世cü世gb"
+    },
+    {
+     "do": "undo",
+     "text": "ab世cü世gb"
+    },
+    {
+     "do": "insert",
+     "index": 6,
+     "char": "g",
+     "text": "ab世cü世ggb"
+    },
+    {
+     "do": "insert",
+     "char": "世",
+     "text": "世ab世cü世ggb"
+    },
+    {
+     "do": "redo",
+     "text": "世ab世cü世ggb"
+    },
+    {
+     "do": "redo",
+     "text": "世ab世cü世ggb"
+    },
+    {
+     "do": "delete",
+     "index": 3,
+     "text": "世abcü世ggb"
+    }
+   ]
+  },
+  {
+   "name": "random session, seed 12",
+   "steps": [
+    {
+     "do": "insert",
+     "char": "ü",
+     "text": "ü"
+    },
+    {
+     "do": "delete",
+     "text": ""
+    },
+    {
+     "do": "insert",
+     "char": "世",
+     "text": "世"
+    },
+    {
+     "do": "beginGroup",
+     "text": "世"
+    },
+    {
+     "do": "insert",
+     "char": "é",
+     "text": "é世"
+    },
+    {
+     "do": "endGroup",
+     "text": "é世"
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": "f",
+     "text": "éf世"
+    },
+    {
+     "do": "insert",
+     "char": "d",
+     "text": "déf世"
+    },
+    {
+     "do": "undo",
+     "text": "éf世"
+    },
+    {
+     "do": "beginGroup",
+     "text": "éf世"
+    },
+    {
+     "do": "undo",
+     "text": "é世"
+    },
+    {
+     "do": "undo",
+     "text": "世"
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": "ü",
+     "text": "世ü"
+    },
+    {
+     "do": "delete",
+     "text": "ü"
+    },
+    {
+     "do": "insert",
+     "char": "世",
+     "text": "世ü"
+    },
+    {
+     "do": "delete",
+     "index": 1,
+     "text": "世"
+    },
+    {
+     "do": "undo",
+     "text": "世"
+    },
+    {
+     "do": "endGroup",
+     "text": "世"
+    },
+    {
+     "do": "undo",
+     "text": ""
+    },
+    {
+     "do": "redo",
+     "text": "世"
+    },
+    {
+     "do": "undo",
+     "text": ""
+    },
+    {
+     "do": "undo",
+     "text": "ü"
+    },
+    {
+     "do": "redo",
+     "text": ""
+    },
+    {
+     "do": "insert",
+     "char": "h",
+     "text": "h"
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": "ü",
+     "text": "hü"
+    },
+    {
+     "do": "beginGroup",
+     "text": "hü"
+    },
+    {
+     "do": "undo",
+     "text": "h"
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": "b",
+     "text": "hb"
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": "ü",
+     "text": "hüb"
+    },
+    {
+     "do": "insert",
+     "index": 3,
+     "char": "h",
+     "text": "hübh"
+    },
+    {
+     "do": "insert",
+     "index": 4,
+     "char": "世",
+     "text": "hübh世"
+    },
+    {
+     "do": "insert",
+     "char": "h",
+     "text": "hhübh世"
+    },
+    {
+     "do": "insert",
+     "index": 6,
+     "char": " ",
+     "text": "hhübh世 "
+    },
+    {
+     "do": "endGroup",
+     "text": "hhübh世 "
+    },
+    {
+     "do": "insert",
+     "char": "d",
+     "text": "dhhübh世 "
+    },
+    {
+     "do": "redo",
+     "text": "dhhübh世 "
+    },
+    {
+     "do": "insert",
+     "index": 8,
+     "char": "f",
+     "text": "dhhübh世 f"
+    },
+    {
+     "do": "insert",
+     "index": 2,
+     "char": "世",
+     "text": "dh世hübh世 f"
+    },
+    {
+     "do": "insert",
+     "index": 3,
+     "char": "é",
+     "text": "dh世éhübh世 f"
+    },
+    {
+     "do": "insert",
+     "index": 9,
+     "char": "é",
+     "text": "dh世éhübh世é f"
+    }
+   ]
+  },
+  {
+   "name": "random session, seed 13",
+   "steps": [
+    {
+     "do": "undo",
+     "text": ""
+    },
+    {
+     "do": "insert",
+     "char": "c",
+     "text": "c"
+    },
+    {
+     "do": "undo",
+     "text": ""
+    },
+    {
+     "do": "undo",
+     "text": ""
+    },
+    {
+     "do": "undo",
+     "text": ""
+    },
+    {
+     "do": "beginGroup",
+     "text": ""
+    },
+    {
+     "do": "endGroup",
+     "text": ""
+    },
+    {
+     "do": "beginGroup",
+     "text": ""
+    },
+    {
+     "do": "undo",
+     "text": ""
+    },
+    {
+     "do": "insert",
+     "char": "d",
+     "text": "d"
+    },
+    {
+     "do": "insert",
+     "char": "é",
+     "text": "éd"
+    },
+    {
+     "do": "insert",
+     "char": "世",
+     "text": "世éd"
+    },
+    {
+     "do": "undo",
+     "text": ""
+    },
+    {
+     "do": "endGroup",
+     "text": ""
+    },
+    {
+     "do": "insert",
+     "char": "ü",
+     "text": "ü"
+    },
+    {
+     "do": "insert",
+     "char": " ",
+     "text": " ü"
+    },
+    {
+     "do": "beginGroup",
+     "text": " ü"
+    },
+    {
+     "do": "undo",
+     "text": "ü"
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": " ",
+     "text": "ü "
+    },
+    {
+     "do": "insert",
+     "char": "e",
+     "text": "eü "
+    },
+    {
+     "do": "redo",
+     "text": "eü "
+    },
+    {
+     "do": "insert",
+     "char": "f",
+     "text": "feü "
+    },
+    {
+     "do": "delete",
+     "index": 2,
+     "text": "fe "
+    },
+    {
+     "do": "endGroup",
+     "text": "fe "
+    },
+    {
+     "do": "undo",
+     "text": "ü"
+    },
+    {
+     "do": "insert",
+     "char": "é",
+     "text": "éü"
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": "h",
+     "text": "éhü"
+    },
+    {
+     "do": "insert",
+     "index": 2,
+     "char": "h",
+     "text": "éhhü"
+    },
+    {
+     "do": "redo",
+     "text": "éhhü"
+    },
+    {
+     "do": "undo",
+     "text": "éhü"
+    },
+    {
+     "do": "redo",
+     "text": "éhhü"
+    },
+    {
+     "do": "insert",
+     "index": 2,
+     "char": "h",
+     "text": "éhhhü"
+    },
+    {
+     "do": "insert",
+     "index": 5,
+     "char": "d",
+     "text": "éhhhüd"
+    },
+    {
+     "do": "delete",
+     "index": 3,
+     "text": "éhhüd"
+    },
+    {
+     "do": "delete",
+     "index": 4,
+     "text": "éhhü"
+    },
+    {
+     "do": "delete",
+     "index": 3,
+     "text": "éhh"
+    }
+   ]
+  },
+  {
+   "name": "random session, seed 14",
+   "steps": [
+    {
+     "do": "redo",
+     "text": ""
+    },
+    {
+     "do": "undo",
+     "text": ""
+    },
+    {
+     "do": "insert",
+     "char": "a",
+     "text": "a"
+    },
+    {
+     "do": "undo",
+     "text": ""
+    },
+    {
+     "do": "insert",
+     "char": "世",
+     "text": "世"
+    },
+    {
+     "do": "insert",
+     "char": " ",
+     "text": " 世"
+    },
+    {
+     "do": "undo",
+     "text": "世"
+    },
+    {
+     "do": "delete",
+     "text": ""
+    },
+    {
+     "do": "insert",
+     "char": "h",
+     "text": "h"
+    },
+    {
+     "do": "delete",
+     "text": ""
+    },
+    {
+     "do": "undo",
+     "text": "h"
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": "f",
+     "text": "hf"
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": "c",
+     "text": "hcf"
+    },
+    {
+     "do": "beginGroup",
+     "text": "hcf"
+    },
+    {
+     "do": "insert",
+     "index": 2,
+     "char": "ü",
+     "text": "hcüf"
+    },
+    {
+     "do": "redo",
+     "text": "hcüf"
+    },
+    {
+     "do": "insert",
+     "index": 2,
+     "char": "世",
+     "text": "hc世üf"
+    },
+    {
+     "do": "delete",
+     "index": 3,
+     "text": "hc世f"
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": "f",
+     "text": "hfc世f"
+    },
+    {
+     "do": "endGroup",
+     "text": "hfc世f"
+    },
+    {
+     "do": "insert",
+     "index": 2,
+     "char": "g",
+     "text": "hfgc世f"
+    },
+    {
+     "do": "insert",
+     "index": 2,
+     "char": "h",
+     "text": "hfhgc世f"
+    },
+    {
+     "do": "delete",
+     "index": 1,
+     "text": "hhgc世f"
+    },
+    {
+     "do": "insert",
+     "char": "b",
+     "text": "bhhgc世f"
+    },
+    {
+     "do": "insert",
+     "index": 7,
+     "char": "a",
+     "text": "bhhgc世fa"
+    },
+    {
+     "do": "beginGroup",
+     "text": "bhhgc世fa"
+    },
+    {
+     "do": "undo",
+     "text": "bhhgc世f"
+    },
+    {
+     "do": "undo",
+     "text": "hhgc世f"
+    },
+    {
+     "do": "insert",
+     "index": 3,
+     "char": "世",
+     "text": "hhg世c世f"
+    },
+    {
+     "do": "undo",
+     "text": "hhgc世f"
+    },
+    {
+     "do": "insert",
+     "index": 3,
+     "char": "e",
+     "text": "hhgec世f"
+    },
+    {
+     "do": "redo",
+     "text": "hhgec世f"
+    },
+    {
+     "do": "redo",
+     "text": "hhgec世f"
+    },
+    {
+     "do": "insert",
+     "index": 6,
+     "char": "b",
+     "text": "hhgec世bf"
+    },
+    {
+     "do": "insert",
+     "index": 7,
+     "char": " ",
+     "text": "hhgec世b f"
+    },
+    {
+     "do": "undo",
+     "text": "hhgc世f"
+    },
+    {
+     "do": "delete",
+     "index": 4,
+     "text": "hhgcf"
+    },
+    {
+     "do": "insert",
+     "index": 4,
+     "char": "g",
+     "text": "hhgcgf"
+    },
+    {
+     "do": "undo",
+     "text": "hhgc世f"
+    },
+    {
+     "do": "endGroup",
+     "text": "hhgc世f"
+    }
+   ]
+  },
+  {
+   "name": "random session, seed 15",
+   "steps": [
+    {
+     "do": "insert",
+     "char": "e",
+     "text": "e"
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": "f",
+     "text": "ef"
+    },
+    {
+     "do": "redo",
+     "text": "ef"
+    },
+    {
+     "do": "delete",
+     "index": 1,
+     "text": "e"
+    },
+    {
+     "do": "redo",
+     "text": "e"
+    },
+    {
+     "do": "delete",
+     "text": ""
+    },
+    {
+     "do": "insert",
+     "char": "h",
+     "text": "h"
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": "a",
+     "text": "ha"
+    },
+    {
+     "do": "undo",
+     "text": "h"
+    },
+    {
+     "do": "redo",
+     "text": "ha"
+    },
+    {
+     "do": "beginGroup",
+     "text": "ha"
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": "b",
+     "text": "hba"
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": "h",
+     "text": "hhba"
+    },
+    {
+     "do": "insert",
+     "index": 2,
+     "char": "h",
+     "text": "hhhba"
+    },
+    {
+     "do": "delete",
+     "index": 3,
+     "text": "hhha"
+    },
+    {
+     "do": "undo",
+     "text": "ha"
+    },
+    {
+     "do": "endGroup",
+     "text": "ha"
+    },
+    {
+     "do": "undo",
+     "text": "h"
+    },
+    {
+     "do": "redo",
+     "text": "ha"
+    },
+    {
+     "do": "insert",
+     "index": 2,
+     "char": "g",
+     "text": "hag"
+    },
+    {
+     "do": "undo",
+     "text": "ha"
+    },
+    {
+     "do": "undo",
+     "text": "h"
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": " ",
+     "text": "h "
+    },
+    {
+     "do": "insert",
+     "index": 2,
+     "char": "b",
+     "text": "h b"
+    },
+    {
+     "do": "delete",
+     "text": " b"
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": "d",
+     "text": " db"
+    },
+    {
+     "do": "insert",
+     "char": "b",
+     "text": "b db"
+    },
+    {
+     "do": "undo",
+     "text": " db"
+    },
+    {
+     "do": "redo",
+     "text": "b db"
+    },
+    {
+     "do": "delete",
+     "text": " db"
+    },
+    {
+     "do": "insert",
+     "char": "g",
+     "text": "g db"
+    },
+    {
+     "do": "beginGroup",
+     "text": "g db"
+    },
+    {
+     "do": "endGroup",
+     "text": "g db"
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": "世",
+     "text": "g世 db"
+    },
+    {
+     "do": "redo",
+     "text": "g世 db"
+    },
+    {
+     "do": "undo",
+     "text": "g db"
+    },
+    {
+     "do": "undo",
+     "text": " db"
+    },
+    {
+     "do": "insert",
+     "index": 3,
+     "char": "d",
+     "text": " dbd"
+    },
+    {
+     "do": "redo",
+     "text": " dbd"
+    },
+    {
+     "do": "delete",
+     "index": 1,
+     "text": " bd"
+    }
+   ]
+  },
+  {
+   "name": "random session, seed 16",
+   "steps": [
+    {
+     "do": "insert",
+     "char": "世",
+     "text": "世"
+    },
+    {
+     "do": "undo",
+     "text": ""
+    },
+    {
+     "do": "insert",
+     "char": "e",
+     "text": "e"
+    },
+    {
+     "do": "delete",
+     "text": ""
+    },
+    {
+     "do": "insert",
+     "char": "b",
+     "text": "b"
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": "h",
+     "text": "bh"
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": "g",
+     "text": "bgh"
+    },
+    {
+     "do": "delete",
+     "index": 1,
+     "text": "bh"
+    },
+    {
+     "do": "redo",
+     "text": "bh"
+    },
+    {
+     "do": "insert",
+     "index": 2,
+     "char": "世",
+     "text": "bh世"
+    },
+    {
+     "do": "insert",
+     "index": 3,
+     "char": "h",
+     "text": "bh世h"
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": "g",
+     "text": "bgh世h"
+    },
+    {
+     "do": "delete",
+     "text": "gh世h"
+    },
+    {
+     "do": "beginGroup",
+     "text": "gh世h"
+    },
+    {
+     "do": "endGroup",
+     "text": "gh世h"
+    },
+    {
+     "do": "delete",
+     "index": 2,
+     "text": "ghh"
+    },
+    {
+     "do": "insert",
+     "char": "e",
+     "text": "eghh"
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": " ",
+     "text": "e ghh"
+    },
+    {
+     "do": "redo",
+     "text": "e ghh"
+    },
+    {
+     "do": "beginGroup",
+     "text": "e ghh"
+    },
+    {
+     "do": "redo",
+     "text": "e ghh"
+    },
+    {
+     "do": "insert",
+     "index": 3,
+     "char": "h",
+     "text": "e ghhh"
+    },
+    {
+     "do": "insert",
+     "index": 2,
+     "char": "g",
+     "text": "e gghhh"
+    },
+    {
+     "do": "undo",
+     "text": "e ghh"
+    },
+    {
+     "do": "insert",
+     "char": "h",
+     "text": "he ghh"
+    },
+    {
+     "do": "insert",
+     "index": 4,
+     "char": "d",
+     "text": "he gdhh"
+    },
+    {
+     "do": "insert",
+     "index": 2,
+     "char": "b",
+     "text": "heb gdhh"
+    },
+    {
+     "do": "delete",
+     "index": 5,
+     "text": "heb ghh"
+    },
+    {
+     "do": "insert",
+     "index": 5,
+     "char": "h",
+     "text": "heb ghhh"
+    },
+    {
+     "do": "insert",
+     "index": 4,
+     "char": "d",
+     "text": "heb dghhh"
+    },
+    {
+     "do": "delete",
+     "index": 2,
+     "text": "he dghhh"
+    },
+    {
+     "do": "delete",
+     "index": 1,
+     "text": "h dghhh"
+    },
+    {
+     "do": "insert",
+     "index": 4,
+     "char": "a",
+     "text": "h dgahhh"
+    },
+    {
+     "do": "insert",
+     "index": 6,
+     "char": "é",
+     "text": "h dgahéhh"
+    },
+    {
+     "do": "delete",
+     "text": " dgahéhh"
+    },
+    {
+     "do": "undo",
+     "text": "e ghh"
+    },
+    {
+     "do": "endGroup",
+     "text": "e ghh"
+    },
+    {
+     "do": "delete",
+     "index": 3,
+     "text": "e gh"
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": "a",
+     "text": "ea gh"
+    }
+   ]
+  },
+  {
+   "name": "random session, seed 17",
+   "steps": [
+    {
+     "do": "redo",
+     "text": ""
+    },
+    {
+     "do": "undo",
+     "text": ""
+    },
+    {
+     "do": "undo",
+     "text": ""
+    },
+    {
+     "do": "insert",
+     "char": "é",
+     "text": "é"
+    },
+    {
+     "do": "delete",
+     "text": ""
+    },
+    {
+     "do": "undo",
+     "text": "é"
+    },
+    {
+     "do": "insert",
+     "char": "b",
+     "text": "bé"
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": "c",
+     "text": "bcé"
+    },
+    {
+     "do": "beginGroup",
+     "text": "bcé"
+    },
+    {
+     "do": "undo",
+     "text": "bé"
+    },
+    {
+     "do": "insert",
+     "index": 2,
+     "char": "f",
+     "text": "béf"
+    },
+    {
+     "do": "insert",
+     "index": 3,
+     "char": "b",
+     "text": "béfb"
+    },
+    {
+     "do": "endGroup",
+     "text": "béfb"
+    },
+    {
+     "do": "insert",
+     "index": 2,
+     "char": "世",
+     "text": "bé世fb"
+    },
+    {
+     "do": "delete",
+     "index": 1,
+     "text": "b世fb"
+    },
+    {
+     "do": "insert",
+     "index": 3,
+     "char": "b",
+     "text": "b世fbb"
+    },
+    {
+     "do": "delete",
+     "index": 4,
+     "text": "b世fb"
+    },
+    {
+     "do": "insert",
+     "char": "h",
+     "text": "hb世fb"
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": "a",
+     "text": "hab世fb"
+    },
+    {
+     "do": "delete",
+     "text": "ab世fb"
+    },
+    {
+     "do": "delete",
+     "index": 4,
+     "text": "ab世f"
+    },
+    {
+     "do": "undo",
+     "text": "ab世fb"
+    },
+    {
+     "do": "undo",
+     "text": "hab世fb"
+    },
+    {
+     "do": "insert",
+     "index": 3,
+     "char": "g",
+     "text": "habg世fb"
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": "f",
+     "text": "hfabg世fb"
+    },
+    {
+     "do": "insert",
+     "index": 7,
+     "char": "ü",
+     "text": "hfabg世füb"
+    },
+    {
+     "do": "beginGroup",
+     "text": "hfabg世füb"
+    },
+    {
+     "do": "redo",
+     "text": "hfabg世füb"
+    },
+    {
+     "do": "insert",
+     "char": "h",
+     "text": "hhfabg世füb"
+    },
+    {
+     "do": "insert",
+     "index": 4,
+     "char": "g",
+     "text": "hhfagbg世füb"
+    },
+    {
+     "do": "redo",
+     "text": "hhfagbg世füb"
+    },
+    {
+     "do": "insert",
+     "index": 7,
+     "char": "e",
+     "text": "hhfagbge世füb"
+    },
+    {
+     "do": "endGroup",
+     "text": "hhfagbge世füb"
+    },
+    {
+     "do": "redo",
+     "text": "hhfagbge世füb"
+    },
+    {
+     "do": "undo",
+     "text": "hfabg世füb"
+    },
+    {
+     "do": "redo",
+     "text": "hhfagbge世füb"
+    },
+    {
+     "do": "insert",
+     "index": 12,
+     "char": " ",
+     "text": "hhfagbge世füb "
+    },
+    {
+     "do": "insert",
+     "index": 4,
+     "char": "a",
+     "text": "hhfaagbge世füb "
+    }
+   ]
+  },
+  {
+   "name": "random session, seed 18",
+   "steps": [
+    {
+     "do": "insert",
+     "char": "h",
+     "text": "h"
+    },
+    {
+     "do": "undo",
+     "text": ""
+    },
+    {
+     "do": "undo",
+     "text": ""
+    },
+    {
+     "do": "insert",
+     "char": "é",
+     "text": "é"
+    },
+    {
+     "do": "insert",
+     "char": "e",
+     "text": "eé"
+    },
+    {
+     "do": "insert",
+     "char": "c",
+     "text": "ceé"
+    },
+    {
+     "do": "undo",
+     "text": "eé"
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": "f",
+     "text": "efé"
+    },
+    {
+     "do": "beginGroup",
+     "text": "efé"
+    },
+    {
+     "do": "redo",
+     "text": "efé"
+    },
+    {
+     "do": "undo",
+     "text": "eé"
+    },
+    {
+     "do": "insert",
+     "char": "f",
+     "text": "feé"
+    },
+    {
+     "do": "insert",
+     "index": 3,
+     "char": "é",
+     "text": "feéé"
+    },
+    {
+     "do": "delete",
+     "index": 3,
+     "text": "feé"
+    },
+    {
+     "do": "delete",
+     "index": 2,
+     "text": "fe"
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": "ü",
+     "text": "füe"
+    },
+    {
+     "do": "undo",
+     "text": "eé"
+    },
+    {
+     "do": "delete",
+     "index": 1,
+     "text": "e"
+    },
+    {
+     "do": "undo",
+     "text": "eé"
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": "f",
+     "text": "efé"
+    },
+    {
+     "do": "undo",
+     "text": "eé"
+    },
+    {
+     "do": "insert",
+     "index": 2,
+     "char": "é",
+     "text": "eéé"
+    },
+    {
+     "do": "undo",
+     "text": "eé"
+    },
+    {
+     "do": "delete",
+     "index": 1,
+     "text": "e"
+    },
+    {
+     "do": "undo",
+     "text": "eé"
+    },
+    {
+     "do": "undo",
+     "text": "é"
+    },
+    {
+     "do": "undo",
+     "text": ""
+    },
+    {
+     "do": "endGroup",
+     "text": ""
+    },
+    {
+     "do": "redo",
+     "text": "é"
+    },
+    {
+     "do": "delete",
+     "text": ""
+    },
+    {
+     "do": "insert",
+     "char": "h",
+     "text": "h"
+    },
+    {
+     "do": "insert",
+     "char": "d",
+     "text": "dh"
+    },
+    {
+     "do": "delete",
+     "index": 1,
+     "text": "d"
+    },
+    {
+     "do": "beginGroup",
+     "text": "d"
+    },
+    {
+     "do": "insert",
+     "char": "é",
+     "text": "éd"
+    },
+    {
+     "do": "insert",
+     "index": 2,
+     "char": "c",
+     "text": "édc"
+    },
+    {
+     "do": "undo",
+     "text": "d"
+    },
+    {
+     "do": "undo",
+     "text": "dh"
+    },
+    {
+     "do": "delete",
+     "text": "h"
+    },
+    {
+     "do": "endGroup",
+     "text": "h"
+    }
+   ]
+  },
+  {
+   "name": "random session, seed 19",
+   "steps": [
+    {
+     "do": "undo",
+     "text": ""
+    },
+    {
+     "do": "redo",
+     "text": ""
+    },
+    {
+     "do": "insert",
+     "char": "ü",
+     "text": "ü"
+    },
+    {
+     "do": "delete",
+     "text": ""
+    },
+    {
+     "do": "insert",
+     "char": "d",
+     "text": "d"
+    },
+    {
+     "do": "undo",
+     "text": ""
+    },
+    {
+     "do": "insert",
+     "char": "g",
+     "text": "g"
+    },
+    {
+     "do": "delete",
+     "text": ""
+    },
+    {
+     "do": "insert",
+     "char": "b",
+     "text": "b"
+    },
+    {
+     "do": "insert",
+     "char": "a",
+     "text": "ab"
+    },
+    {
+     "do": "beginGroup",
+     "text": "ab"
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": " ",
+     "text": "a b"
+    },
+    {
+     "do": "insert",
+     "index": 2,
+     "char": "世",
+     "text": "a 世b"
+    },
+    {
+     "do": "insert",
+     "index": 3,
+     "char": "世",
+     "text": "a 世世b"
+    },
+    {
+     "do": "delete",
+     "index": 3,
+     "text": "a 世b"
+    },
+    {
+     "do": "undo",
+     "text": "ab"
+    },
+    {
+     "do": "undo",
+     "text": "b"
+    },
+    {
+     "do": "undo",
+     "text": ""
+    },
+    {
+     "do": "redo",
+     "text": "b"
+    },
+    {
+     "do": "undo",
+     "text": ""
+    },
+    {
+     "do": "insert",
+     "char": "h",
+     "text": "h"
+    },
+    {
+     "do": "delete",
+     "text": ""
+    },
+    {
+     "do": "insert",
+     "char": "d",
+     "text": "d"
+    },
+    {
+     "do": "undo",
+     "text": ""
+    },
+    {
+     "do": "redo",
+     "text": "d"
+    },
+    {
+     "do": "redo",
+     "text": "d"
+    },
+    {
+     "do": "endGroup",
+     "text": "d"
+    },
+    {
+     "do": "delete",
+     "text": ""
+    },
+    {
+     "do": "redo",
+     "text": ""
+    },
+    {
+     "do": "insert",
+     "char": "世",
+     "text": "世"
+    },
+    {
+     "do": "delete",
+     "text": ""
+    },
+    {
+     "do": "redo",
+     "text": ""
+    }
+   ]
+  },
+  {
+   "name": "random session, seed 20",
+   "steps": [
+    {
+     "do": "insert",
+     "char": " ",
+     "text": " "
+    },
+    {
+     "do": "undo",
+     "text": ""
+    },
+    {
+     "do": "insert",
+     "char": "a",
+     "text": "a"
+    },
+    {
+     "do": "undo",
+     "text": ""
+    },
+    {
+     "do": "undo",
+     "text": ""
+    },
+    {
+     "do": "insert",
+     "char": "c",
+     "text": "c"
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": "f",
+     "text": "cf"
+    },
+    {
+     "do": "redo",
+     "text": "cf"
+    },
+    {
+     "do": "undo",
+     "text": "c"
+    },
+    {
+     "do": "insert",
+     "char": "g",
+     "text": "gc"
+    },
+    {
+     "do": "insert",
+     "char": "c",
+     "text": "cgc"
+    },
+    {
+     "do": "insert",
+     "index": 2,
+     "char": " ",
+     "text": "cg c"
+    },
+    {
+     "do": "undo",
+     "text": "cgc"
+    },
+    {
+     "do": "delete",
+     "index": 2,
+     "text": "cg"
+    },
+    {
+     "do": "beginGroup",
+     "text": "cg"
+    },
+    {
+     "do": "insert",
+     "char": "世",
+     "text": "世cg"
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": "a",
+     "text": "世acg"
+    },
+    {
+     "do": "endGroup",
+     "text": "世acg"
+    },
+    {
+     "do": "insert",
+     "index": 3,
+     "char": "f",
+     "text": "世acfg"
+    },
+    {
+     "do": "insert",
+     "index": 4,
+     "char": "b",
+     "text": "世acfbg"
+    },
+    {
+     "do": "insert",
+     "index": 3,
+     "char": "ü",
+     "text": "世acüfbg"
+    },
+    {
+     "do": "undo",
+     "text": "世acfbg"
+    },
+    {
+     "do": "insert",
+     "index": 6,
+     "char": "d",
+     "text": "世acfbgd"
+    },
+    {
+     "do": "insert",
+     "index": 4,
+     "char": "c",
+     "text": "世acfcbgd"
+    },
+    {
+     "do": "insert",
+     "index": 4,
+     "char": "f",
+     "text": "世acffcbgd"
+    },
+    {
+     "do": "redo",
+     "text": "世acffcbgd"
+    },
+    {
+     "do": "delete",
+     "index": 3,
+     "text": "世acfcbgd"
+    },
+    {
+     "do": "delete",
+     "index": 5,
+     "text": "世acfcgd"
+    },
+    {
+     "do": "redo",
+     "text": "世acfcgd"
+    },
+    {
+     "do": "delete",
+     "index": 6,
+     "text": "世acfcg"
+    },
+    {
+     "do": "undo",
+     "text": "世acfcgd"
+    },
+    {
+     "do": "insert",
+     "index": 6,
+     "char": "c",
+     "text": "世acfcgcd"
+    },
+    {
+     "do": "delete",
+     "index": 1,
+     "text": "世cfcgcd"
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": "a",
+     "text": "世acfcgcd"
+    },
+    {
+     "do": "undo",
+     "text": "世cfcgcd"
+    },
+    {
+     "do": "redo",
+     "text": "世acfcgcd"
+    },
+    {
+     "do": "insert",
+     "index": 5,
+     "char": "世",
+     "text": "世acfc世gcd"
+    },
+    {
+     "do": "undo",
+     "text": "世acfcgcd"
+    },
+    {
+     "do": "delete",
+     "index": 6,
+     "text": "世acfcgd"
+    }
+   ]
+  },
+  {
+   "name": "random session, seed 21",
+   "steps": [
+    {
+     "do": "insert",
+     "char": "d",
+     "text": "d"
+    },
+    {
+     "do": "insert",
+     "char": "e",
+     "text": "ed"
+    },
+    {
+     "do": "undo",
+     "text": "d"
+    },
+    {
+     "do": "delete",
+     "text": ""
+    },
+    {
+     "do": "redo",
+     "text": ""
+    },
+    {
+     "do": "undo",
+     "text": "d"
+    },
+    {
+     "do": "undo",
+     "text": ""
+    },
+    {
+     "do": "insert",
+     "char": "世",
+     "text": "世"
+    },
+    {
+     "do": "undo",
+     "text": ""
+    },
+    {
+     "do": "redo",
+     "text": "世"
+    },
+    {
+     "do": "undo",
+     "text": ""
+    },
+    {
+     "do": "undo",
+     "text": ""
+    },
+    {
+     "do": "redo",
+     "text": "世"
+    },
+    {
+     "do": "insert",
+     "char": "e",
+     "text": "e世"
+    },
+    {
+     "do": "undo",
+     "text": "世"
+    },
+    {
+     "do": "undo",
+     "text": ""
+    },
+    {
+     "do": "insert",
+     "char": "ü",
+     "text": "ü"
+    },
+    {
+     "do": "insert",
+     "char": "c",
+     "text": "cü"
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": "c",
+     "text": "ccü"
+    },
+    {
+     "do": "undo",
+     "text": "cü"
+    },
+    {
+     "do": "insert",
+     "char": "b",
+     "text": "bcü"
+    },
+    {
+     "do": "redo",
+     "text": "bcü"
+    },
+    {
+     "do": "delete",
+     "index": 1,
+     "text": "bü"
+    },
+    {
+     "do": "insert",
+     "index": 2,
+     "char": "e",
+     "text": "büe"
+    },
+    {
+     "do": "insert",
+     "index": 3,
+     "char": "b",
+     "text": "büeb"
+    },
+    {
+     "do": "insert",
+     "index": 3,
+     "char": "c",
+     "text": "büecb"
+    },
+    {
+     "do": "undo",
+     "text": "büeb"
+    },
+    {
+     "do": "insert",
+     "char": "c",
+     "text": "cbüeb"
+    },
+    {
+     "do": "undo",
+     "text": "büeb"
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": "é",
+     "text": "béüeb"
+    },
+    {
+     "do": "delete",
+     "index": 2,
+     "text": "béeb"
+    },
+    {
+     "do": "insert",
+     "char": "f",
+     "text": "fbéeb"
+    },
+    {
+     "do": "redo",
+     "text": "fbéeb"
+    },
+    {
+     "do": "delete",
+     "index": 4,
+     "text": "fbée"
+    },
+    {
+     "do": "insert",
+     "index": 3,
+     "char": "f",
+     "text": "fbéfe"
+    },
+    {
+     "do": "insert",
+     "char": "a",
+     "text": "afbéfe"
+    },
+    {
+     "do": "delete",
+     "index": 1,
+     "text": "abéfe"
+    },
+    {
+     "do": "undo",
+     "text": "afbéfe"
+    },
+    {
+     "do": "beginGroup",
+     "text": "afbéfe"
+    },
+    {
+     "do": "endGroup",
+     "text": "afbéfe"
+    }
+   ]
+  },
+  {
+   "name": "random session, seed 22",
+   "steps": [
+    {
+     "do": "undo",
+     "text": ""
+    },
+    {
+     "do": "undo",
+     "text": ""
+    },
+    {
+     "do": "redo",
+     "text": ""
+    },
+    {
+     "do": "beginGroup",
+     "text": ""
+    },
+    {
+     "do": "insert",
+     "char": "h",
+     "text": "h"
+    },
+    {
+     "do": "insert",
+     "char": "ü",
+     "text": "üh"
+    },
+    {
+     "do": "insert",
+     "index": 2,
+     "char": "é",
+     "text": "ühé"
+    },
+    {
+     "do": "undo",
+     "text": ""
+    },
+    {
+     "do": "endGroup",
+     "text": ""
+    },
+    {
+     "do": "insert",
+     "char": "d",
+     "text": "d"
+    },
+    {
+     "do": "undo",
+     "text": ""
+    },
+    {
+     "do": "beginGroup",
+     "text": ""
+    },
+    {
+     "do": "insert",
+     "char": "e",
+     "text": "e"
+    },
+    {
+     "do": "delete",
+     "text": ""
+    },
+    {
+     "do": "insert",
+     "char": "é",
+     "text": "é"
+    },
+    {
+     "do": "redo",
+     "text": "é"
+    },
+    {
+     "do": "delete",
+     "text": ""
+    },
+    {
+     "do": "undo",
+     "text": ""
+    },
+    {
+     "do": "insert",
+     "char": "b",
+     "text": "b"
+    },
+    {
+     "do": "insert",
+     "char": " ",
+     "text": " b"
+    },
+    {
+     "do": "redo",
+     "text": " b"
+    },
+    {
+     "do": "insert",
+     "char": "é",
+     "text": "é b"
+    },
+    {
+     "do": "redo",
+     "text": "é b"
+    },
+    {
+     "do": "delete",
+     "index": 1,
+     "text": "éb"
+    },
+    {
+     "do": "delete",
+     "index": 1,
+     "text": "é"
+    },
+    {
+     "do": "delete",
+     "text": ""
+    },
+    {
+     "do": "insert",
+     "char": "f",
+     "text": "f"
+    },
+    {
+     "do": "delete",
+     "text": ""
+    },
+    {
+     "do": "undo",
+     "text": ""
+    },
+    {
+     "do": "insert",
+     "char": "e",
+     "text": "e"
+    },
+    {
+     "do": "undo",
+     "text": ""
+    },
+    {
+     "do": "insert",
+     "char": "ü",
+     "text": "ü"
+    },
+    {
+     "do": "undo",
+     "text": ""
+    },
+    {
+     "do": "undo",
+     "text": ""
+    },
+    {
+     "do": "insert",
+     "char": "b",
+     "text": "b"
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": "世",
+     "text": "b世"
+    },
+    {
+     "do": "endGroup",
+     "text": "b世"
+    }
+   ]
+  },
+  {
+   "name": "random session, seed 23",
+   "steps": [
+    {
+     "do": "insert",
+     "char": "f",
+     "text": "f"
+    },
+    {
+     "do": "insert",
+     "char": "d",
+     "text": "df"
+    },
+    {
+     "do": "insert",
+     "char": "d",
+     "text": "ddf"
+    },
+    {
+     "do": "undo",
+     "text": "df"
+    },
+    {
+     "do": "undo",
+     "text": "f"
+    },
+    {
+     "do": "undo",
+     "text": ""
+    },
+    {
+     "do": "insert",
+     "char": "g",
+     "text": "g"
+    },
+    {
+     "do": "redo",
+     "text": "g"
+    },
+    {
+     "do": "redo",
+     "text": "g"
+    },
+    {
+     "do": "redo",
+     "text": "g"
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": "é",
+     "text": "gé"
+    },
+    {
+     "do": "delete",
+     "index": 1,
+     "text": "g"
+    },
+    {
+     "do": "delete",
+     "text": ""
+    },
+    {
+     "do": "redo",
+     "text": ""
+    },
+    {
+     "do": "undo",
+     "text": "g"
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": "f",
+     "text": "gf"
+    },
+    {
+     "do": "beginGroup",
+     "text": "gf"
+    },
+    {
+     "do": "undo",
+     "text": "g"
+    },
+    {
+     "do": "insert",
+     "char": "b",
+     "text": "bg"
+    },
+    {
+     "do": "undo",
+     "text": "g"
+    },
+    {
+     "do": "insert",
+     "char": "d",
+     "text": "dg"
+    },
+    {
+     "do": "undo",
+     "text": "g"
+    },
+    {
+     "do": "undo",
+     "text": "gé"
+    },
+    {
+     "do": "insert",
+     "char": "é",
+     "text": "égé"
+    },
+    {
+     "do": "redo",
+     "text": "égé"
+    },
+    {
+     "do": "insert",
+     "index": 3,
+     "char": "世",
+     "text": "égé世"
+    },
+    {
+     "do": "undo",
+     "text": "gé"
+    },
+    {
+     "do": "insert",
+     "char": "f",
+     "text": "fgé"
+    },
+    {
+     "do": "undo",
+     "text": "gé"
+    },
+    {
+     "do": "undo",
+     "text": "g"
+    },
+    {
+     "do": "insert",
+     "char": " ",
+     "text": " g"
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": "e",
+     "text": " eg"
+    },
+    {
+     "do": "insert",
+     "char": "a",
+     "text": "a eg"
+    },
+    {
+     "do": "redo",
+     "text": "a eg"
+    },
+    {
+     "do": "delete",
+     "index": 1,
+     "text": "aeg"
+    },
+    {
+     "do": "insert",
+     "index": 3,
+     "char": "é",
+     "text": "aegé"
+    },
+    {
+     "do": "undo",
+     "text": "g"
+    },
+    {
+     "do": "insert",
+     "char": "h",
+     "text": "hg"
+    },
+    {
+     "do": "undo",
+     "text": "g"
+    },
+    {
+     "do": "delete",
+     "text": ""
+    },
+    {
+     "do": "endGroup",
+     "text": ""
+    }
+   ]
+  },
+  {
+   "name": "random session, seed 24",
+   "steps": [
+    {
+     "do": "insert",
+     "char": "b",
+     "text": "b"
+    },
+    {
+     "do": "undo",
+     "text": ""
+    },
+    {
+     "do": "beginGroup",
+     "text": ""
+    },
+    {
+     "do": "redo",
+     "text": "b"
+    },
+    {
+     "do": "undo",
+     "text": ""
+    },
+    {
+     "do": "undo",
+     "text": ""
+    },
+    {
+     "do": "redo",
+     "text": "b"
+    },
+    {
+     "do": "insert",
+     "char": "a",
+     "text": "ab"
+    },
+    {
+     "do": "delete",
+     "text": "b"
+    },
+    {
+     "do": "delete",
+     "text": ""
+    },
+    {
+     "do": "endGroup",
+     "text": ""
+    },
+    {
+     "do": "undo",
+     "text": "b"
+    },
+    {
+     "do": "redo",
+     "text": ""
+    },
+    {
+     "do": "insert",
+     "char": "d",
+     "text": "d"
+    },
+    {
+     "do": "insert",
+     "char": "é",
+     "text": "éd"
+    },
+    {
+     "do": "redo",
+     "text": "éd"
+    },
+    {
+     "do": "insert",
+     "char": "世",
+     "text": "世éd"
+    },
+    {
+     "do": "undo",
+     "text": "éd"
+    },
+    {
+     "do": "redo",
+     "text": "世éd"
+    },
+    {
+     "do": "undo",
+     "text": "éd"
+    },
+    {
+     "do": "delete",
+     "index": 1,
+     "text": "é"
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": "h",
+     "text": "éh"
+    },
+    {
+     "do": "insert",
+     "index": 2,
+     "char": "b",
+     "text": "éhb"
+    },
+    {
+     "do": "undo",
+     "text": "éh"
+    },
+    {
+     "do": "delete",
+     "index": 1,
+     "text": "é"
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": "e",
+     "text": "ée"
+    },
+    {
+     "do": "insert",
+     "index": 2,
+     "char": "g",
+     "text": "éeg"
+    },
+    {
+     "do": "insert",
+     "char": "a",
+     "text": "aéeg"
+    },
+    {
+     "do": "insert",
+     "index": 3,
+     "char": "a",
+     "text": "aéeag"
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": " ",
+     "text": "a éeag"
+    },
+    {
+     "do": "delete",
+     "index": 3,
+     "text": "a éag"
+    },
+    {
+     "do": "undo",
+     "text": "a éeag"
+    },
+    {
+     "do": "undo",
+     "text": "aéeag"
+    },
+    {
+     "do": "insert",
+     "index": 5,
+     "char": "g",
+     "text": "aéeagg"
+    },
+    {
+     "do": "beginGroup",
+     "text": "aéeagg"
+    },
+    {
+     "do": "endGroup",
+     "text": "aéeagg"
+    }
+   ]
+  },
+  {
+   "name": "random session, seed 25",
+   "steps": [
+    {
+     "do": "redo",
+     "text": ""
+    },
+    {
+     "do": "insert",
+     "char": "ü",
+     "text": "ü"
+    },
+    {
+     "do": "delete",
+     "text": ""
+    },
+    {
+     "do": "redo",
+     "text": ""
+    },
+    {
+     "do": "undo",
+     "text": "ü"
+    },
+    {
+     "do": "insert",
+     "char": "g",
+     "text": "gü"
+    },
+    {
+     "do": "insert",
+     "char": "b",
+     "text": "bgü"
+    },
+    {
+     "do": "undo",
+     "text": "gü"
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": "f",
+     "text": "gfü"
+    },
+    {
+     "do": "delete",
+     "text": "fü"
+    },
+    {
+     "do": "redo",
+     "text": "fü"
+    },
+    {
+     "do": "redo",
+     "text": "fü"
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": "e",
+     "text": "feü"
+    },
+    {
+     "do": "delete",
+     "text": "eü"
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": " ",
+     "text": "e ü"
+    },
+    {
+     "do": "redo",
+     "text": "e ü"
+    },
+    {
+     "do": "undo",
+     "text": "eü"
+    },
+    {
+     "do": "insert",
+     "index": 2,
+     "char": "c",
+     "text": "eüc"
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": "d",
+     "text": "edüc"
+    },
+    {
+     "do": "insert",
+     "index": 4,
+     "char": "ü",
+     "text": "edücü"
+    },
+    {
+     "do": "insert",
+     "char": "d",
+     "text": "dedücü"
+    },
+    {
+     "do": "insert",
+     "index": 4,
+     "char": "世",
+     "text": "dedü世cü"
+    },
+    {
+     "do": "beginGroup",
+     "text": "dedü世cü"
+    },
+    {
+     "do": "redo",
+     "text": "dedü世cü"
+    },
+    {
+     "do": "undo",
+     "text": "dedücü"
+    },
+    {
+     "do": "insert",
+     "index": 4,
+     "char": "g",
+     "text": "dedügcü"
+    },
+    {
+     "do": "insert",
+     "index": 7,
+     "char": "e",
+     "text": "dedügcüe"
+    },
+    {
+     "do": "delete",
+     "index": 2,
+     "text": "deügcüe"
+    },
+    {
+     "do": "insert",
+     "char": "b",
+     "text": "bdeügcüe"
+    },
+    {
+     "do": "insert",
+     "index": 6,
+     "char": "h",
+     "text": "bdeügchüe"
+    },
+    {
+     "do": "insert",
+     "index": 2,
+     "char": "b",
+     "text": "bdbeügchüe"
+    },
+    {
+     "do": "delete",
+     "text": "dbeügchüe"
+    },
+    {
+     "do": "undo",
+     "text": "dedücü"
+    },
+    {
+     "do": "delete",
+     "index": 5,
+     "text": "dedüc"
+    },
+    {
+     "do": "insert",
+     "index": 3,
+     "char": "g",
+     "text": "dedgüc"
+    },
+    {
+     "do": "redo",
+     "text": "dedgüc"
+    },
+    {
+     "do": "redo",
+     "text": "dedgüc"
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": "h",
+     "text": "dhedgüc"
+    },
+    {
+     "do": "endGroup",
+     "text": "dhedgüc"
+    }
+   ]
+  },
+  {
+   "name": "random session, seed 26",
+   "steps": [
+    {
+     "do": "redo",
+     "text": ""
+    },
+    {
+     "do": "insert",
+     "char": "é",
+     "text": "é"
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": "b",
+     "text": "éb"
+    },
+    {
+     "do": "undo",
+     "text": "é"
+    },
+    {
+     "do": "undo",
+     "text": ""
+    },
+    {
+     "do": "insert",
+     "char": "e",
+     "text": "e"
+    },
+    {
+     "do": "undo",
+     "text": ""
+    },
+    {
+     "do": "insert",
+     "char": "g",
+     "text": "g"
+    },
+    {
+     "do": "delete",
+     "text": ""
+    },
+    {
+     "do": "undo",
+     "text": "g"
+    },
+    {
+     "do": "beginGroup",
+     "text": "g"
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": "ü",
+     "text": "gü"
+    },
+    {
+     "do": "redo",
+     "text": "gü"
+    },
+    {
+     "do": "delete",
+     "index": 1,
+     "text": "g"
+    },
+    {
+     "do": "insert",
+     "char": "c",
+     "text": "cg"
+    },
+    {
+     "do": "delete",
+     "index": 1,
+     "text": "c"
+    },
+    {
+     "do": "insert",
+     "char": "f",
+     "text": "fc"
+    },
+    {
+     "do": "insert",
+     "char": "c",
+     "text": "cfc"
+    },
+    {
+     "do": "insert",
+     "index": 2,
+     "char": "d",
+     "text": "cfdc"
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": "b",
+     "text": "cbfdc"
+    },
+    {
+     "do": "undo",
+     "text": "g"
+    },
+    {
+     "do": "redo",
+     "text": "cbfdc"
+    },
+    {
+     "do": "insert",
+     "char": "é",
+     "text": "écbfdc"
+    },
+    {
+     "do": "undo",
+     "text": "g"
+    },
+    {
+     "do": "endGroup",
+     "text": "g"
+    },
+    {
+     "do": "beginGroup",
+     "text": "g"
+    },
+    {
+     "do": "endGroup",
+     "text": "g"
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": "b",
+     "text": "gb"
+    },
+    {
+     "do": "insert",
+     "index": 2,
+     "char": "c",
+     "text": "gbc"
+    },
+    {
+     "do": "undo",
+     "text": "gb"
+    },
+    {
+     "do": "undo",
+     "text": "g"
+    },
+    {
+     "do": "redo",
+     "text": "gb"
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": "g",
+     "text": "ggb"
+    },
+    {
+     "do": "insert",
+     "index": 2,
+     "char": "a",
+     "text": "ggab"
+    },
+    {
+     "do": "insert",
+     "index": 2,
+     "char": "世",
+     "text": "gg世ab"
+    },
+    {
+     "do": "delete",
+     "index": 3,
+     "text": "gg世b"
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": "é",
+     "text": "gég世b"
+    },
+    {
+     "do": "delete",
+     "index": 2,
+     "text": "gé世b"
+    },
+    {
+     "do": "insert",
+     "index": 2,
+     "char": "h",
+     "text": "géh世b"
+    },
+    {
+     "do": "redo",
+     "text": "géh世b"
+    }
+   ]
+  },
+  {
+   "name": "random session, seed 27",
+   "steps": [
+    {
+     "do": "insert",
+     "char": "f",
+     "text": "f"
+    },
+    {
+     "do": "insert",
+     "char": "d",
+     "text": "df"
+    },
+    {
+     "do": "redo",
+     "text": "df"
+    },
+    {
+     "do": "delete",
+     "index": 1,
+     "text": "d"
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": "é",
+     "text": "dé"
+    },
+    {
+     "do": "undo",
+     "text": "d"
+    },
+    {
+     "do": "undo",
+     "text": "df"
+    },
+    {
+     "do": "insert",
+     "char": "f",
+     "text": "fdf"
+    },
+    {
+     "do": "undo",
+     "text": "df"
+    },
+    {
+     "do": "insert",
+     "char": " ",
+     "text": " df"
+    },
+    {
+     "do": "insert",
+     "index": 2,
+     "char": "a",
+     "text": " daf"
+    },
+    {
+     "do": "insert",
+     "index": 4,
+     "char": "h",
+     "text": " dafh"
+    },
+    {
+     "do": "beginGroup",
+     "text": " dafh"
+    },
+    {
+     "do": "undo",
+     "text": " daf"
+    },
+    {
+     "do": "undo",
+     "text": " df"
+    },
+    {
+     "do": "delete",
+     "index": 1,
+     "text": " f"
+    },
+    {
+     "do": "endGroup",
+     "text": " f"
+    },
+    {
+     "do": "undo",
+     "text": " df"
+    },
+    {
+     "do": "beginGroup",
+     "text": " df"
+    },
+    {
+     "do": "redo",
+     "text": " f"
+    },
+    {
+     "do": "insert",
+     "char": "é",
+     "text": "é f"
+    },
+    {
+     "do": "insert",
+     "index": 3,
+     "char": "c",
+     "text": "é fc"
+    },
+    {
+     "do": "insert",
+     "index": 4,
+     "char": "a",
+     "text": "é fca"
+    },
+    {
+     "do": "delete",
+     "index": 4,
+     "text": "é fc"
+    },
+    {
+     "do": "delete",
+     "index": 1,
+     "text": "éfc"
+    },
+    {
+     "do": "undo",
+     "text": " f"
+    },
+    {
+     "do": "insert",
+     "char": "é",
+     "text": "é f"
+    },
+    {
+     "do": "endGroup",
+     "text": "é f"
+    },
+    {
+     "do": "undo",
+     "text": " f"
+    },
+    {
+     "do": "delete",
+     "text": "f"
+    },
+    {
+     "do": "undo",
+     "text": " f"
+    },
+    {
+     "do": "beginGroup",
+     "text": " f"
+    },
+    {
+     "do": "delete",
+     "index": 1,
+     "text": " "
+    },
+    {
+     "do": "insert",
+     "char": "d",
+     "text": "d "
+    },
+    {
+     "do": "undo",
+     "text": " f"
+    },
+    {
+     "do": "endGroup",
+     "text": " f"
+    },
+    {
+     "do": "undo",
+     "text": " df"
+    },
+    {
+     "do": "insert",
+     "index": 2,
+     "char": "c",
+     "text": " dcf"
+    },
+    {
+     "do": "delete",
+     "index": 2,
+     "text": " df"
+    },
+    {
+     "do": "delete",
+     "text": "df"
+    }
+   ]
+  },
+  {
+   "name": "random session, seed 28",
+   "steps": [
+    {
+     "do": "beginGroup",
+     "text": ""
+    },
+    {
+     "do": "insert",
+     "char": "h",
+     "text": "h"
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": "h",
+     "text": "hh"
+    },
+    {
+     "do": "insert",
+     "index": 2,
+     "char": "c",
+     "text": "hhc"
+    },
+    {
+     "do": "delete",
+     "text": "hc"
+    },
+    {
+     "do": "insert",
+     "index": 2,
+     "char": "é",
+     "text": "hcé"
+    },
+    {
+     "do": "redo",
+     "text": "hcé"
+    },
+    {
+     "do": "undo",
+     "text": ""
+    },
+    {
+     "do": "insert",
+     "char": "世",
+     "text": "世"
+    },
+    {
+     "do": "redo",
+     "text": "世"
+    },
+    {
+     "do": "endGroup",
+     "text": "世"
+    },
+    {
+     "do": "delete",
+     "text": ""
+    },
+    {
+     "do": "insert",
+     "char": "世",
+     "text": "世"
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": "é",
+     "text": "世é"
+    },
+    {
+     "do": "delete",
+     "index": 1,
+     "text": "世"
+    },
+    {
+     "do": "undo",
+     "text": "世é"
+    },
+    {
+     "do": "redo",
+     "text": "世"
+    },
+    {
+     "do": "redo",
+     "text": "世"
+    },
+    {
+     "do": "redo",
+     "text": "世"
+    },
+    {
+     "do": "redo",
+     "text": "世"
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": "h",
+     "text": "世h"
+    },
+    {
+     "do": "insert",
+     "index": 2,
+     "char": "b",
+     "text": "世hb"
+    },
+    {
+     "do": "insert",
+     "char": "b",
+     "text": "b世hb"
+    },
+    {
+     "do": "undo",
+     "text": "世hb"
+    },
+    {
+     "do": "delete",
+     "index": 2,
+     "text": "世h"
+    },
+    {
+     "do": "undo",
+     "text": "世hb"
+    },
+    {
+     "do": "redo",
+     "text": "世h"
+    },
+    {
+     "do": "insert",
+     "char": "d",
+     "text": "d世h"
+    },
+    {
+     "do": "beginGroup",
+     "text": "d世h"
+    },
+    {
+     "do": "undo",
+     "text": "世h"
+    },
+    {
+     "do": "redo",
+     "text": "d世h"
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": " ",
+     "text": "d 世h"
+    },
+    {
+     "do": "redo",
+     "text": "d 世h"
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": " ",
+     "text": "d  世h"
+    },
+    {
+     "do": "delete",
+     "index": 3,
+     "text": "d  h"
+    },
+    {
+     "do": "undo",
+     "text": "d世h"
+    },
+    {
+     "do": "redo",
+     "text": "d  h"
+    },
+    {
+     "do": "undo",
+     "text": "d世h"
+    },
+    {
+     "do": "undo",
+     "text": "世h"
+    },
+    {
+     "do": "insert",
+     "index": 2,
+     "char": "h",
+     "text": "世hh"
+    },
+    {
+     "do": "endGroup",
+     "text": "世hh"
+    }
+   ]
+  },
+  {
+   "name": "random session, seed 29",
+   "steps": [
+    {
+     "do": "undo",
+     "text": ""
+    },
+    {
+     "do": "undo",
+     "text": ""
+    },
+    {
+     "do": "undo",
+     "text": ""
+    },
+    {
+     "do": "insert",
+     "char": "e",
+     "text": "e"
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": "e",
+     "text": "ee"
+    },
+    {
+     "do": "delete",
+     "text": "e"
+    },
+    {
+     "do": "insert",
+     "char": "a",
+     "text": "ae"
+    },
+    {
+     "do": "insert",
+     "index": 2,
+     "char": "d",
+     "text": "aed"
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": "g",
+     "text": "aged"
+    },
+    {
+     "do": "redo",
+     "text": "aged"
+    },
+    {
+     "do": "redo",
+     "text": "aged"
+    },
+    {
+     "do": "undo",
+     "text": "aed"
+    },
+    {
+     "do": "undo",
+     "text": "ae"
+    },
+    {
+     "do": "insert",
+     "char": "c",
+     "text": "cae"
+    },
+    {
+     "do": "delete",
+     "text": "ae"
+    },
+    {
+     "do": "redo",
+     "text": "ae"
+    },
+    {
+     "do": "delete",
+     "text": "e"
+    },
+    {
+     "do": "undo",
+     "text": "ae"
+    },
+    {
+     "do": "insert",
+     "index": 2,
+     "char": "b",
+     "text": "aeb"
+    },
+    {
+     "do": "insert",
+     "index": 3,
+     "char": " ",
+     "text": "aeb "
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": " ",
+     "text": "a eb "
+    },
+    {
+     "do": "delete",
+     "text": " eb "
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": "h",
+     "text": " heb "
+    },
+    {
+     "do": "insert",
+     "index": 2,
+     "char": "d",
+     "text": " hdeb "
+    },
+    {
+     "do": "undo",
+     "text": " heb "
+    },
+    {
+     "do": "undo",
+     "text": " eb "
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": "a",
+     "text": " aeb "
+    },
+    {
+     "do": "insert",
+     "index": 4,
+     "char": "f",
+     "text": " aebf "
+    },
+    {
+     "do": "insert",
+     "index": 4,
+     "char": " ",
+     "text": " aeb f "
+    },
+    {
+     "do": "delete",
+     "index": 6,
+     "text": " aeb f"
+    },
+    {
+     "do": "delete",
+     "index": 4,
+     "text": " aebf"
+    },
+    {
+     "do": "beginGroup",
+     "text": " aebf"
+    },
+    {
+     "do": "insert",
+     "index": 5,
+     "char": "e",
+     "text": " aebfe"
+    },
+    {
+     "do": "endGroup",
+     "text": " aebfe"
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": "b",
+     "text": " baebfe"
+    },
+    {
+     "do": "redo",
+     "text": " baebfe"
+    },
+    {
+     "do": "undo",
+     "text": " aebfe"
+    },
+    {
+     "do": "beginGroup",
+     "text": " aebfe"
+    },
+    {
+     "do": "delete",
+     "index": 4,
+     "text": " aebe"
+    },
+    {
+     "do": "endGroup",
+     "text": " aebe"
+    }
+   ]
+  },
+  {
+   "name": "random session, seed 30",
+   "steps": [
+    {
+     "do": "insert",
+     "char": "世",
+     "text": "世"
+    },
+    {
+     "do": "redo",
+     "text": "世"
+    },
+    {
+     "do": "redo",
+     "text": "世"
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": "é",
+     "text": "世é"
+    },
+    {
+     "do": "insert",
+     "char": " ",
+     "text": " 世é"
+    },
+    {
+     "do": "redo",
+     "text": " 世é"
+    },
+    {
+     "do": "insert",
+     "char": "e",
+     "text": "e 世é"
+    },
+    {
+     "do": "insert",
+     "char": "h",
+     "text": "he 世é"
+    },
+    {
+     "do": "redo",
+     "text": "he 世é"
+    },
+    {
+     "do": "beginGroup",
+     "text": "he 世é"
+    },
+    {
+     "do": "undo",
+     "text": "e 世é"
+    },
+    {
+     "do": "delete",
+     "index": 3,
+     "text": "e 世"
+    },
+    {
+     "do": "undo",
+     "text": "e 世é"
+    },
+    {
+     "do": "redo",
+     "text": "e 世"
+    },
+    {
+     "do": "insert",
+     "index": 2,
+     "char": "c",
+     "text": "e c世"
+    },
+    {
+     "do": "redo",
+     "text": "e c世"
+    },
+    {
+     "do": "insert",
+     "char": "c",
+     "text": "ce c世"
+    },
+    {
+     "do": "undo",
+     "text": "e 世é"
+    },
+    {
+     "do": "insert",
+     "index": 2,
+     "char": "ü",
+     "text": "e ü世é"
+    },
+    {
+     "do": "delete",
+     "index": 1,
+     "text": "eü世é"
+    },
+    {
+     "do": "redo",
+     "text": "eü世é"
+    },
+    {
+     "do": "insert",
+     "char": "b",
+     "text": "beü世é"
+    },
+    {
+     "do": "delete",
+     "index": 2,
+     "text": "be世é"
+    },
+    {
+     "do": "undo",
+     "text": "e 世é"
+    },
+    {
+     "do": "insert",
+     "index": 4,
+     "char": "d",
+     "text": "e 世éd"
+    },
+    {
+     "do": "undo",
+     "text": "e 世é"
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": "d",
+     "text": "ed 世é"
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": "h",
+     "text": "ehd 世é"
+    },
+    {
+     "do": "undo",
+     "text": "e 世é"
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": "f",
+     "text": "ef 世é"
+    },
+    {
+     "do": "delete",
+     "text": "f 世é"
+    },
+    {
+     "do": "insert",
+     "index": 4,
+     "char": "b",
+     "text": "f 世éb"
+    },
+    {
+     "do": "insert",
+     "index": 2,
+     "char": "f",
+     "text": "f f世éb"
+    },
+    {
+     "do": "insert",
+     "index": 5,
+     "char": "f",
+     "text": "f f世éfb"
+    },
+    {
+     "do": "endGroup",
+     "text": "f f世éfb"
+    },
+    {
+     "do": "insert",
+     "index": 7,
+     "char": "f",
+     "text": "f f世éfbf"
+    },
+    {
+     "do": "insert",
+     "char": " ",
+     "text": " f f世éfbf"
+    },
+    {
+     "do": "delete",
+     "index": 1,
+     "text": "  f世éfbf"
+    },
+    {
+     "do": "delete",
+     "index": 2,
+     "text": "  世éfbf"
+    },
+    {
+     "do": "redo",
+     "text": "  世éfbf"
+    }
+   ]
+  },
+  {
+   "name": "random session, seed 31",
+   "steps": [
+    {
+     "do": "insert",
+     "char": "e",
+     "text": "e"
+    },
+    {
+     "do": "delete",
+     "text": ""
+    },
+    {
+     "do": "undo",
+     "text": "e"
+    },
+    {
+     "do": "redo",
+     "text": ""
+    },
+    {
+     "do": "insert",
+     "char": "g",
+     "text": "g"
+    },
+    {
+     "do": "redo",
+     "text": "g"
+    },
+    {
+     "do": "delete",
+     "text": ""
+    },
+    {
+     "do": "insert",
+     "char": "g",
+     "text": "g"
+    },
+    {
+     "do": "insert",
+     "char": " ",
+     "text": " g"
+    },
+    {
+     "do": "insert",
+     "char": "a",
+     "text": "a g"
+    },
+    {
+     "do": "beginGroup",
+     "text": "a g"
+    },
+    {
+     "do": "redo",
+     "text": "a g"
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": "c",
+     "text": "ac g"
+    },
+    {
+     "do": "insert",
+     "index": 3,
+     "char": " ",
+     "text": "ac  g"
+    },
+    {
+     "do": "insert",
+     "index": 3,
+     "char": "世",
+     "text": "ac 世 g"
+    },
+    {
+     "do": "insert",
+     "index": 4,
+     "char": "é",
+     "text": "ac 世é g"
+    },
+    {
+     "do": "undo",
+     "text": "a g"
+    },
+    {
+     "do": "insert",
+     "char": "é",
+     "text": "éa g"
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": " ",
+     "text": "é a g"
+    },
+    {
+     "do": "insert",
+     "index": 3,
+     "char": "f",
+     "text": "é af g"
+    },
+    {
+     "do": "delete",
+     "index": 3,
+     "text": "é a g"
+    },
+    {
+     "do": "undo",
+     "text": "a g"
+    },
+    {
+     "do": "endGroup",
+     "text": "a g"
+    },
+    {
+     "do": "redo",
+     "text": "é a g"
+    },
+    {
+     "do": "redo",
+     "text": "é a g"
+    },
+    {
+     "do": "undo",
+     "text": "a g"
+    },
+    {
+     "do": "delete",
+     "text": " g"
+    },
+    {
+     "do": "redo",
+     "text": " g"
+    },
+    {
+     "do": "undo",
+     "text": "a g"
+    },
+    {
+     "do": "insert",
+     "char": "c",
+     "text": "ca g"
+    },
+    {
+     "do": "delete",
+     "text": "a g"
+    },
+    {
+     "do": "redo",
+     "text": "a g"
+    },
+    {
+     "do": "beginGroup",
+     "text": "a g"
+    },
+    {
+     "do": "insert",
+     "index": 3,
+     "char": "d",
+     "text": "a gd"
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": "g",
+     "text": "ag gd"
+    },
+    {
+     "do": "undo",
+     "text": "a g"
+    },
+    {
+     "do": "undo",
+     "text": "ca g"
+    },
+    {
+     "do": "insert",
+     "index": 2,
+     "char": "b",
+     "text": "cab g"
+    },
+    {
+     "do": "undo",
+     "text": "ca g"
+    },
+    {
+     "do": "insert",
+     "index": 2,
+     "char": "é",
+     "text": "caé g"
+    },
+    {
+     "do": "endGroup",
+     "text": "caé g"
+    }
+   ]
+  },
+  {
+   "name": "random session, seed 32",
+   "steps": [
+    {
+     "do": "undo",
+     "text": ""
+    },
+    {
+     "do": "insert",
+     "char": "b",
+     "text": "b"
+    },
+    {
+     "do": "delete",
+     "text": ""
+    },
+    {
+     "do": "undo",
+     "text": "b"
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": "ü",
+     "text": "bü"
+    },
+    {
+     "do": "redo",
+     "text": "bü"
+    },
+    {
+     "do": "insert",
+     "index": 2,
+     "char": "b",
+     "text": "büb"
+    },
+    {
+     "do": "insert",
+     "index": 2,
+     "char": "c",
+     "text": "bücb"
+    },
+    {
+     "do": "delete",
+     "index": 1,
+     "text": "bcb"
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": "h",
+     "text": "bhcb"
+    },
+    {
+     "do": "beginGroup",
+     "text": "bhcb"
+    },
+    {
+     "do": "insert",
+     "char": "世",
+     "text": "世bhcb"
+    },
+    {
+     "do": "delete",
+     "index": 3,
+     "text": "世bhb"
+    },
+    {
+     "do": "undo",
+     "text": "bhcb"
+    },
+    {
+     "do": "insert",
+     "index": 4,
+     "char": "e",
+     "text": "bhcbe"
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": "é",
+     "text": "béhcbe"
+    },
+    {
+     "do": "undo",
+     "text": "bhcb"
+    },
+    {
+     "do": "insert",
+     "index": 2,
+     "char": "a",
+     "text": "bhacb"
+    },
+    {
+     "do": "insert",
+     "index": 4,
+     "char": "d",
+     "text": "bhacdb"
+    },
+    {
+     "do": "delete",
+     "index": 2,
+     "text": "bhcdb"
+    },
+    {
+     "do": "delete",
+     "index": 3,
+     "text": "bhcb"
+    },
+    {
+     "do": "insert",
+     "index": 3,
+     "char": "h",
+     "text": "bhchb"
+    },
+    {
+     "do": "redo",
+     "text": "bhchb"
+    },
+    {
+     "do": "delete",
+     "index": 1,
+     "text": "bchb"
+    },
+    {
+     "do": "redo",
+     "text": "bchb"
+    },
+    {
+     "do": "undo",
+     "text": "bhcb"
+    },
+    {
+     "do": "insert",
+     "index": 3,
+     "char": "b",
+     "text": "bhcbb"
+    },
+    {
+     "do": "undo",
+     "text": "bhcb"
+    },
+    {
+     "do": "delete",
+     "index": 3,
+     "text": "bhc"
+    },
+    {
+     "do": "insert",
+     "index": 2,
+     "char": "世",
+     "text": "bh世c"
+    },
+    {
+     "do": "insert",
+     "index": 3,
+     "char": "g",
+     "text": "bh世gc"
+    },
+    {
+     "do": "endGroup",
+     "text": "bh世gc"
+    },
+    {
+     "do": "insert",
+     "index": 4,
+     "char": "c",
+     "text": "bh世gcc"
+    },
+    {
+     "do": "insert",
+     "index": 6,
+     "char": "世",
+     "text": "bh世gcc世"
+    },
+    {
+     "do": "insert",
+     "index": 7,
+     "char": "e",
+     "text": "bh世gcc世e"
+    },
+    {
+     "do": "insert",
+     "index": 3,
+     "char": "h",
+     "text": "bh世hgcc世e"
+    },
+    {
+     "do": "redo",
+     "text": "bh世hgcc世e"
+    },
+    {
+     "do": "delete",
+     "index": 4,
+     "text": "bh世hcc世e"
+    },
+    {
+     "do": "insert",
+     "index": 6,
+     "char": "e",
+     "text": "bh世hcce世e"
+    },
+    {
+     "do": "undo",
+     "text": "bh世hcc世e"
+    }
+   ]
+  },
+  {
+   "name": "random session, seed 33",
+   "steps": [
+    {
+     "do": "insert",
+     "char": "g",
+     "text": "g"
+    },
+    {
+     "do": "insert",
+     "char": "d",
+     "text": "dg"
+    },
+    {
+     "do": "insert",
+     "index": 2,
+     "char": " ",
+     "text": "dg "
+    },
+    {
+     "do": "insert",
+     "index": 3,
+     "char": "c",
+     "text": "dg c"
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": " ",
+     "text": "d g c"
+    },
+    {
+     "do": "insert",
+     "index": 3,
+     "char": "世",
+     "text": "d g世 c"
+    },
+    {
+     "do": "insert",
+     "char": "c",
+     "text": "cd g世 c"
+    },
+    {
+     "do": "insert",
+     "index": 5,
+     "char": "c",
+     "text": "cd g世c c"
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": "d",
+     "text": "cdd g世c c"
+    },
+    {
+     "do": "beginGroup",
+     "text": "cdd g世c c"
+    },
+    {
+     "do": "delete",
+     "index": 3,
+     "text": "cddg世c c"
+    },
+    {
+     "do": "insert",
+     "char": "c",
+     "text": "ccddg世c c"
+    },
+    {
+     "do": "delete",
+     "index": 6,
+     "text": "ccddg世 c"
+    },
+    {
+     "do": "insert",
+     "index": 3,
+     "char": "h",
+     "text": "ccdhdg世 c"
+    },
+    {
+     "do": "delete",
+     "index": 8,
+     "text": "ccdhdg世 "
+    },
+    {
+     "do": "undo",
+     "text": "cdd g世c c"
+    },
+    {
+     "do": "delete",
+     "index": 1,
+     "text": "cd g世c c"
+    },
+    {
+     "do": "delete",
+     "index": 7,
+     "text": "cd g世c "
+    },
+    {
+     "do": "insert",
+     "index": 6,
+     "char": "f",
+     "text": "cd g世cf "
+    },
+    {
+     "do": "endGroup",
+     "text": "cd g世cf "
+    },
+    {
+     "do": "undo",
+     "text": "cdd g世c c"
+    },
+    {
+     "do": "insert",
+     "char": "世",
+     "text": "世cdd g世c c"
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": "a",
+     "text": "世acdd g世c c"
+    },
+    {
+     "do": "delete",
+     "index": 6,
+     "text": "世acdd 世c c"
+    },
+    {
+     "do": "insert",
+     "index": 8,
+     "char": "d",
+     "text": "世acdd 世cd c"
+    },
+    {
+     "do": "beginGroup",
+     "text": "世acdd 世cd c"
+    },
+    {
+     "do": "insert",
+     "index": 8,
+     "char": "b",
+     "text": "世acdd 世cbd c"
+    },
+    {
+     "do": "undo",
+     "text": "世acdd 世cd c"
+    },
+    {
+     "do": "undo",
+     "text": "世acdd 世c c"
+    },
+    {
+     "do": "undo",
+     "text": "世acdd g世c c"
+    },
+    {
+     "do": "delete",
+     "index": 2,
+     "text": "世add g世c c"
+    },
+    {
+     "do": "insert",
+     "index": 9,
+     "char": "f",
+     "text": "世add g世c fc"
+    },
+    {
+     "do": "endGroup",
+     "text": "世add g世c fc"
+    },
+    {
+     "do": "redo",
+     "text": "世add g世c fc"
+    },
+    {
+     "do": "undo",
+     "text": "世acdd g世c c"
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": "c",
+     "text": "世cacdd g世c c"
+    },
+    {
+     "do": "redo",
+     "text": "世cacdd g世c c"
+    },
+    {
+     "do": "redo",
+     "text": "世cacdd g世c c"
+    },
+    {
+     "do": "redo",
+     "text": "世cacdd g世c c"
+    },
+    {
+     "do": "redo",
+     "text": "世cacdd g世c c"
+    }
+   ]
+  },
+  {
+   "name": "random session, seed 34",
+   "steps": [
+    {
+     "do": "insert",
+     "char": "d",
+     "text": "d"
+    },
+    {
+     "do": "insert",
+     "char": "d",
+     "text": "dd"
+    },
+    {
+     "do": "insert",
+     "index": 2,
+     "char": "f",
+     "text": "ddf"
+    },
+    {
+     "do": "undo",
+     "text": "dd"
+    },
+    {
+     "do": "undo",
+     "text": "d"
+    },
+    {
+     "do": "undo",
+     "text": ""
+    },
+    {
+     "do": "undo",
+     "text": ""
+    },
+    {
+     "do": "insert",
+     "char": "é",
+     "text": "é"
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": "a",
+     "text": "éa"
+    },
+    {
+     "do": "delete",
+     "text": "a"
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": "世",
+     "text": "a世"
+    },
+    {
+     "do": "insert",
+     "char": "世",
+     "text": "世a世"
+    },
+    {
+     "do": "insert",
+     "index": 3,
+     "char": "f",
+     "text": "世a世f"
+    },
+    {
+     "do": "redo",
+     "text": "世a世f"
+    },
+    {
+     "do": "redo",
+     "text": "世a世f"
+    },
+    {
+     "do": "delete",
+     "text": "a世f"
+    },
+    {
+     "do": "undo",
+     "text": "世a世f"
+    },
+    {
+     "do": "undo",
+     "text": "世a世"
+    },
+    {
+     "do": "insert",
+     "index": 3,
+     "char": "b",
+     "text": "世a世b"
+    },
+    {
+     "do": "delete",
+     "index": 1,
+     "text": "世世b"
+    },
+    {
+     "do": "insert",
+     "index": 3,
+     "char": "é",
+     "text": "世世bé"
+    },
+    {
+     "do": "insert",
+     "char": " ",
+     "text": " 世世bé"
+    },
+    {
+     "do": "insert",
+     "index": 5,
+     "char": "a",
+     "text": " 世世béa"
+    },
+    {
+     "do": "delete",
+     "index": 4,
+     "text": " 世世ba"
+    },
+    {
+     "do": "undo",
+     "text": " 世世béa"
+    },
+    {
+     "do": "delete",
+     "index": 1,
+     "text": " 世béa"
+    },
+    {
+     "do": "insert",
+     "index": 4,
+     "char": "c",
+     "text": " 世béca"
+    },
+    {
+     "do": "insert",
+     "index": 3,
+     "char": "e",
+     "text": " 世beéca"
+    },
+    {
+     "do": "redo",
+     "text": " 世beéca"
+    },
+    {
+     "do": "undo",
+     "text": " 世béca"
+    },
+    {
+     "do": "undo",
+     "text": " 世béa"
+    },
+    {
+     "do": "insert",
+     "index": 2,
+     "char": "g",
+     "text": " 世gbéa"
+    },
+    {
+     "do": "redo",
+     "text": " 世gbéa"
+    },
+    {
+     "do": "delete",
+     "index": 4,
+     "text": " 世gba"
+    },
+    {
+     "do": "redo",
+     "text": " 世gba"
+    },
+    {
+     "do": "redo",
+     "text": " 世gba"
+    },
+    {
+     "do": "beginGroup",
+     "text": " 世gba"
+    },
+    {
+     "do": "insert",
+     "index": 5,
+     "char": "h",
+     "text": " 世gbah"
+    },
+    {
+     "do": "delete",
+     "index": 3,
+     "text": " 世gah"
+    },
+    {
+     "do": "redo",
+     "text": " 世gah"
+    },
+    {
+     "do": "endGroup",
+     "text": " 世gah"
+    }
+   ]
+  },
+  {
+   "name": "random session, seed 35",
+   "steps": [
+    {
+     "do": "undo",
+     "text": ""
+    },
+    {
+     "do": "insert",
+     "char": "b",
+     "text": "b"
+    },
+    {
+     "do": "insert",
+     "char": " ",
+     "text": " b"
+    },
+    {
+     "do": "undo",
+     "text": "b"
+    },
+    {
+     "do": "redo",
+     "text": " b"
+    },
+    {
+     "do": "delete",
+     "index": 1,
+     "text": " "
+    },
+    {
+     "do": "insert",
+     "char": "h",
+     "text": "h "
+    },
+    {
+     "do": "insert",
+     "char": " ",
+     "text": " h "
+    },
+    {
+     "do": "undo",
+     "text": "h "
+    },
+    {
+     "do": "beginGroup",
+     "text": "h "
+    },
+    {
+     "do": "redo",
+     "text": " h "
+    },
+    {
+     "do": "insert",
+     "index": 2,
+     "char": "f",
+     "text": " hf "
+    },
+    {
+     "do": "delete",
+     "index": 2,
+     "text": " h "
+    },
+    {
+     "do": "insert",
+     "char": "a",
+     "text": "a h "
+    },
+    {
+     "do": "delete",
+     "index": 3,
+     "text": "a h"
+    },
+    {
+     "do": "insert",
+     "char": "c",
+     "text": "ca h"
+    },
+    {
+     "do": "insert",
+     "index": 3,
+     "char": "b",
+     "text": "ca bh"
+    },
+    {
+     "do": "redo",
+     "text": "ca bh"
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": "é",
+     "text": "céa bh"
+    },
+    {
+     "do": "undo",
+     "text": " h "
+    },
+    {
+     "do": "insert",
+     "char": "世",
+     "text": "世 h "
+    },
+    {
+     "do": "delete",
+     "index": 1,
+     "text": "世h "
+    },
+    {
+     "do": "undo",
+     "text": " h "
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": "g",
+     "text": " gh "
+    },
+    {
+     "do": "undo",
+     "text": " h "
+    },
+    {
+     "do": "endGroup",
+     "text": " h "
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": "e",
+     "text": " eh "
+    },
+    {
+     "do": "beginGroup",
+     "text": " eh "
+    },
+    {
+     "do": "delete",
+     "index": 2,
+     "text": " e "
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": "é",
+     "text": " ée "
+    },
+    {
+     "do": "undo",
+     "text": " eh "
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": "a",
+     "text": " aeh "
+    },
+    {
+     "do": "endGroup",
+     "text": " aeh "
+    },
+    {
+     "do": "insert",
+     "index": 5,
+     "char": "世",
+     "text": " aeh 世"
+    },
+    {
+     "do": "delete",
+     "index": 5,
+     "text": " aeh "
+    },
+    {
+     "do": "insert",
+     "index": 4,
+     "char": "ü",
+     "text": " aehü "
+    },
+    {
+     "do": "insert",
+     "char": "f",
+     "text": "f aehü "
+    },
+    {
+     "do": "delete",
+     "index": 3,
+     "text": "f ahü "
+    }
+   ]
+  },
+  {
+   "name": "random session, seed 36",
+   "steps": [
+    {
+     "do": "undo",
+     "text": ""
+    },
+    {
+     "do": "redo",
+     "text": ""
+    },
+    {
+     "do": "insert",
+     "char": "f",
+     "text": "f"
+    },
+    {
+     "do": "redo",
+     "text": "f"
+    },
+    {
+     "do": "insert",
+     "char": "ü",
+     "text": "üf"
+    },
+    {
+     "do": "insert",
+     "char": "c",
+     "text": "cüf"
+    },
+    {
+     "do": "insert",
+     "char": "e",
+     "text": "ecüf"
+    },
+    {
+     "do": "insert",
+     "index": 4,
+     "char": "e",
+     "text": "ecüfe"
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": "ü",
+     "text": "eücüfe"
+    },
+    {
+     "do": "undo",
+     "text": "ecüfe"
+    },
+    {
+     "do": "insert",
+     "index": 2,
+     "char": "c",
+     "text": "eccüfe"
+    },
+    {
+     "do": "beginGroup",
+     "text": "eccüfe"
+    },
+    {
+     "do": "redo",
+     "text": "eccüfe"
+    },
+    {
+     "do": "undo",
+     "text": "ecüfe"
+    },
+    {
+     "do": "undo",
+     "text": "ecüf"
+    },
+    {
+     "do": "endGroup",
+     "text": "ecüf"
+    },
+    {
+     "do": "undo",
+     "text": "cüf"
+    },
+    {
+     "do": "insert",
+     "index": 2,
+     "char": "d",
+     "text": "cüdf"
+    },
+    {
+     "do": "undo",
+     "text": "cüf"
+    },
+    {
+     "do": "delete",
+     "index": 2,
+     "text": "cü"
+    },
+    {
+     "do": "undo",
+     "text": "cüf"
+    },
+    {
+     "do": "beginGroup",
+     "text": "cüf"
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": "h",
+     "text": "chüf"
+    },
+    {
+     "do": "delete",
+     "index": 2,
+     "text": "chf"
+    },
+    {
+     "do": "insert",
+     "index": 3,
+     "char": "ü",
+     "text": "chfü"
+    },
+    {
+     "do": "delete",
+     "index": 2,
+     "text": "chü"
+    },
+    {
+     "do": "redo",
+     "text": "chü"
+    },
+    {
+     "do": "redo",
+     "text": "chü"
+    },
+    {
+     "do": "insert",
+     "index": 3,
+     "char": "é",
+     "text": "chüé"
+    },
+    {
+     "do": "insert",
+     "index": 3,
+     "char": "f",
+     "text": "chüfé"
+    },
+    {
+     "do": "insert",
+     "index": 5,
+     "char": "ü",
+     "text": "chüféü"
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": "a",
+     "text": "cahüféü"
+    },
+    {
+     "do": "insert",
+     "char": " ",
+     "text": " cahüféü"
+    },
+    {
+     "do": "insert",
+     "index": 6,
+     "char": "ü",
+     "text": " cahüfüéü"
+    },
+    {
+     "do": "undo",
+     "text": "cüf"
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": "b",
+     "text": "cbüf"
+    },
+    {
+     "do": "delete",
+     "index": 1,
+     "text": "cüf"
+    },
+    {
+     "do": "delete",
+     "index": 1,
+     "text": "cf"
+    },
+    {
+     "do": "endGroup",
+     "text": "cf"
+    }
+   ]
+  },
+  {
+   "name": "random session, seed 37",
+   "steps": [
+    {
+     "do": "insert",
+     "char": "ü",
+     "text": "ü"
+    },
+    {
+     "do": "delete",
+     "text": ""
+    },
+    {
+     "do": "insert",
+     "char": "h",
+     "text": "h"
+    },
+    {
+     "do": "undo",
+     "text": ""
+    },
+    {
+     "do": "redo",
+     "text": "h"
+    },
+    {
+     "do": "insert",
+     "char": "f",
+     "text": "fh"
+    },
+    {
+     "do": "insert",
+     "index": 2,
+     "char": "ü",
+     "text": "fhü"
+    },
+    {
+     "do": "undo",
+     "text": "fh"
+    },
+    {
+     "do": "undo",
+     "text": "h"
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": "h",
+     "text": "hh"
+    },
+    {
+     "do": "beginGroup",
+     "text": "hh"
+    },
+    {
+     "do": "insert",
+     "index": 2,
+     "char": " ",
+     "text": "hh "
+    },
+    {
+     "do": "delete",
+     "text": "h "
+    },
+    {
+     "do": "insert",
+     "index": 2,
+     "char": "a",
+     "text": "h a"
+    },
+    {
+     "do": "redo",
+     "text": "h a"
+    },
+    {
+     "do": "redo",
+     "text": "h a"
+    },
+    {
+     "do": "delete",
+     "index": 1,
+     "text": "ha"
+    },
+    {
+     "do": "redo",
+     "text": "ha"
+    },
+    {
+     "do": "insert",
+     "char": "h",
+     "text": "hha"
+    },
+    {
+     "do": "delete",
+     "text": "ha"
+    },
+    {
+     "do": "insert",
+     "char": "c",
+     "text": "cha"
+    },
+    {
+     "do": "endGroup",
+     "text": "cha"
+    },
+    {
+     "do": "beginGroup",
+     "text": "cha"
+    },
+    {
+     "do": "undo",
+     "text": "hh"
+    },
+    {
+     "do": "delete",
+     "index": 1,
+     "text": "h"
+    },
+    {
+     "do": "insert",
+     "char": "a",
+     "text": "ah"
+    },
+    {
+     "do": "delete",
+     "text": "h"
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": "d",
+     "text": "hd"
+    },
+    {
+     "do": "insert",
+     "index": 2,
+     "char": "a",
+     "text": "hda"
+    },
+    {
+     "do": "delete",
+     "index": 2,
+     "text": "hd"
+    },
+    {
+     "do": "undo",
+     "text": "hh"
+    },
+    {
+     "do": "redo",
+     "text": "hd"
+    },
+    {
+     "do": "redo",
+     "text": "hd"
+    },
+    {
+     "do": "insert",
+     "char": " ",
+     "text": " hd"
+    },
+    {
+     "do": "delete",
+     "index": 1,
+     "text": " d"
+    },
+    {
+     "do": "insert",
+     "index": 2,
+     "char": "ü",
+     "text": " dü"
+    },
+    {
+     "do": "redo",
+     "text": " dü"
+    },
+    {
+     "do": "insert",
+     "index": 3,
+     "char": "世",
+     "text": " dü世"
+    },
+    {
+     "do": "delete",
+     "index": 1,
+     "text": " ü世"
+    },
+    {
+     "do": "endGroup",
+     "text": " ü世"
+    }
+   ]
+  },
+  {
+   "name": "random session, seed 38",
+   "steps": [
+    {
+     "do": "insert",
+     "char": "世",
+     "text": "世"
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": "f",
+     "text": "世f"
+    },
+    {
+     "do": "undo",
+     "text": "世"
+    },
+    {
+     "do": "undo",
+     "text": ""
+    },
+    {
+     "do": "undo",
+     "text": ""
+    },
+    {
+     "do": "insert",
+     "char": "f",
+     "text": "f"
+    },
+    {
+     "do": "undo",
+     "text": ""
+    },
+    {
+     "do": "redo",
+     "text": "f"
+    },
+    {
+     "do": "undo",
+     "text": ""
+    },
+    {
+     "do": "undo",
+     "text": ""
+    },
+    {
+     "do": "insert",
+     "char": "h",
+     "text": "h"
+    },
+    {
+     "do": "delete",
+     "text": ""
+    },
+    {
+     "do": "insert",
+     "char": "ü",
+     "text": "ü"
+    },
+    {
+     "do": "redo",
+     "text": "ü"
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": "a",
+     "text": "üa"
+    },
+    {
+     "do": "delete",
+     "index": 1,
+     "text": "ü"
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": "b",
+     "text": "üb"
+    },
+    {
+     "do": "undo",
+     "text": "ü"
+    },
+    {
+     "do": "undo",
+     "text": "üa"
+    },
+    {
+     "do": "insert",
+     "char": "g",
+     "text": "güa"
+    },
+    {
+     "do": "insert",
+     "char": "世",
+     "text": "世güa"
+    },
+    {
+     "do": "insert",
+     "index": 4,
+     "char": "ü",
+     "text": "世güaü"
+    },
+    {
+     "do": "insert",
+     "index": 3,
+     "char": "ü",
+     "text": "世güüaü"
+    },
+    {
+     "do": "beginGroup",
+     "text": "世güüaü"
+    },
+    {
+     "do": "insert",
+     "index": 6,
+     "char": "g",
+     "text": "世güüaüg"
+    },
+    {
+     "do": "undo",
+     "text": "世güüaü"
+    },
+    {
+     "do": "redo",
+     "text": "世güüaüg"
+    },
+    {
+     "do": "delete",
+     "index": 2,
+     "text": "世güaüg"
+    },
+    {
+     "do": "undo",
+     "text": "世güüaü"
+    },
+    {
+     "do": "endGroup",
+     "text": "世güüaü"
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": "a",
+     "text": "世agüüaü"
+    },
+    {
+     "do": "delete",
+     "index": 3,
+     "text": "世agüaü"
+    },
+    {
+     "do": "delete",
+     "text": "agüaü"
+    },
+    {
+     "do": "undo",
+     "text": "世agüaü"
+    },
+    {
+     "do": "beginGroup",
+     "text": "世agüaü"
+    },
+    {
+     "do": "insert",
+     "index": 2,
+     "char": " ",
+     "text": "世a güaü"
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": "d",
+     "text": "世da güaü"
+    },
+    {
+     "do": "undo",
+     "text": "世agüaü"
+    },
+    {
+     "do": "insert",
+     "index": 4,
+     "char": "f",
+     "text": "世agüfaü"
+    },
+    {
+     "do": "undo",
+     "text": "世agüaü"
+    },
+    {
+     "do": "endGroup",
+     "text": "世agüaü"
+    }
+   ]
+  },
+  {
+   "name": "random session, seed 39",
+   "steps": [
+    {
+     "do": "redo",
+     "text": ""
+    },
+    {
+     "do": "undo",
+     "text": ""
+    },
+    {
+     "do": "redo",
+     "text": ""
+    },
+    {
+     "do": "insert",
+     "char": "f",
+     "text": "f"
+    },
+    {
+     "do": "beginGroup",
+     "text": "f"
+    },
+    {
+     "do": "undo",
+     "text": ""
+    },
+    {
+     "do": "endGroup",
+     "text": ""
+    },
+    {
+     "do": "undo",
+     "text": ""
+    },
+    {
+     "do": "undo",
+     "text": ""
+    },
+    {
+     "do": "insert",
+     "char": "c",
+     "text": "c"
+    },
+    {
+     "do": "delete",
+     "text": ""
+    },
+    {
+     "do": "beginGroup",
+     "text": ""
+    },
+    {
+     "do": "undo",
+     "text": "c"
+    },
+    {
+     "do": "delete",
+     "text": ""
+    },
+    {
+     "do": "insert",
+     "char": "d",
+     "text": "d"
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": "世",
+     "text": "d世"
+    },
+    {
+     "do": "delete",
+     "text": "世"
+    },
+    {
+     "do": "delete",
+     "text": ""
+    },
+    {
+     "do": "insert",
+     "char": "e",
+     "text": "e"
+    },
+    {
+     "do": "insert",
+     "char": "ü",
+     "text": "üe"
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": "d",
+     "text": "üde"
+    },
+    {
+     "do": "undo",
+     "text": "c"
+    },
+    {
+     "do": "undo",
+     "text": ""
+    },
+    {
+     "do": "undo",
+     "text": ""
+    },
+    {
+     "do": "insert",
+     "char": "e",
+     "text": "e"
+    },
+    {
+     "do": "undo",
+     "text": ""
+    },
+    {
+     "do": "redo",
+     "text": "e"
+    },
+    {
+     "do": "redo",
+     "text": "e"
+    },
+    {
+     "do": "undo",
+     "text": ""
+    },
+    {
+     "do": "redo",
+     "text": "e"
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": "a",
+     "text": "ea"
+    },
+    {
+     "do": "insert",
+     "char": "e",
+     "text": "eea"
+    },
+    {
+     "do": "delete",
+     "index": 1,
+     "text": "ea"
+    },
+    {
+     "do": "delete",
+     "text": "a"
+    },
+    {
+     "do": "insert",
+     "char": "é",
+     "text": "éa"
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": "ü",
+     "text": "éüa"
+    },
+    {
+     "do": "insert",
+     "index": 2,
+     "char": "é",
+     "text": "éüéa"
+    },
+    {
+     "do": "endGroup",
+     "text": "éüéa"
+    }
+   ]
+  },
+  {
+   "name": "random session, seed 40",
+   "steps": [
+    {
+     "do": "redo",
+     "text": ""
+    },
+    {
+     "do": "undo",
+     "text": ""
+    },
+    {
+     "do": "insert",
+     "char": "f",
+     "text": "f"
+    },
+    {
+     "do": "redo",
+     "text": "f"
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": " ",
+     "text": "f "
+    },
+    {
+     "do": "undo",
+     "text": "f"
+    },
+    {
+     "do": "insert",
+     "char": "b",
+     "text": "bf"
+    },
+    {
+     "do": "beginGroup",
+     "text": "bf"
+    },
+    {
+     "do": "delete",
+     "index": 1,
+     "text": "b"
+    },
+    {
+     "do": "insert",
+     "char": "a",
+     "text": "ab"
+    },
+    {
+     "do": "redo",
+     "text": "ab"
+    },
+    {
+     "do": "delete",
+     "index": 1,
+     "text": "a"
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": "f",
+     "text": "af"
+    },
+    {
+     "do": "redo",
+     "text": "af"
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": "b",
+     "text": "abf"
+    },
+    {
+     "do": "redo",
+     "text": "abf"
+    },
+    {
+     "do": "delete",
+     "index": 2,
+     "text": "ab"
+    },
+    {
+     "do": "insert",
+     "char": "ü",
+     "text": "üab"
+    },
+    {
+     "do": "redo",
+     "text": "üab"
+    },
+    {
+     "do": "insert",
+     "index": 2,
+     "char": "h",
+     "text": "üahb"
+    },
+    {
+     "do": "insert",
+     "index": 3,
+     "char": "é",
+     "text": "üahéb"
+    },
+    {
+     "do": "insert",
+     "index": 3,
+     "char": "e",
+     "text": "üaheéb"
+    },
+    {
+     "do": "delete",
+     "index": 3,
+     "text": "üahéb"
+    },
+    {
+     "do": "redo",
+     "text": "üahéb"
+    },
+    {
+     "do": "redo",
+     "text": "üahéb"
+    },
+    {
+     "do": "insert",
+     "index": 5,
+     "char": "c",
+     "text": "üahébc"
+    },
+    {
+     "do": "delete",
+     "index": 3,
+     "text": "üahbc"
+    },
+    {
+     "do": "undo",
+     "text": "bf"
+    },
+    {
+     "do": "insert",
+     "char": " ",
+     "text": " bf"
+    },
+    {
+     "do": "undo",
+     "text": "bf"
+    },
+    {
+     "do": "insert",
+     "index": 2,
+     "char": "ü",
+     "text": "bfü"
+    },
+    {
+     "do": "insert",
+     "index": 2,
+     "char": "g",
+     "text": "bfgü"
+    },
+    {
+     "do": "undo",
+     "text": "bf"
+    },
+    {
+     "do": "redo",
+     "text": "bfgü"
+    },
+    {
+     "do": "undo",
+     "text": "bf"
+    },
+    {
+     "do": "undo",
+     "text": "f"
+    },
+    {
+     "do": "undo",
+     "text": ""
+    },
+    {
+     "do": "insert",
+     "char": "b",
+     "text": "b"
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": "c",
+     "text": "bc"
+    },
+    {
+     "do": "undo",
+     "text": ""
+    },
+    {
+     "do": "endGroup",
+     "text": ""
+    }
+   ]
+  },
+  {
+   "name": "random session, seed 41",
+   "steps": [
+    {
+     "do": "insert",
+     "char": "f",
+     "text": "f"
+    },
+    {
+     "do": "redo",
+     "text": "f"
+    },
+    {
+     "do": "delete",
+     "text": ""
+    },
+    {
+     "do": "insert",
+     "char": "d",
+     "text": "d"
+    },
+    {
+     "do": "insert",
+     "char": "d",
+     "text": "dd"
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": "f",
+     "text": "dfd"
+    },
+    {
+     "do": "undo",
+     "text": "dd"
+    },
+    {
+     "do": "beginGroup",
+     "text": "dd"
+    },
+    {
+     "do": "redo",
+     "text": "dfd"
+    },
+    {
+     "do": "insert",
+     "index": 2,
+     "char": " ",
+     "text": "df d"
+    },
+    {
+     "do": "undo",
+     "text": "dfd"
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": "f",
+     "text": "dffd"
+    },
+    {
+     "do": "endGroup",
+     "text": "dffd"
+    },
+    {
+     "do": "insert",
+     "index": 3,
+     "char": "b",
+     "text": "dffbd"
+    },
+    {
+     "do": "insert",
+     "index": 5,
+     "char": "a",
+     "text": "dffbda"
+    },
+    {
+     "do": "delete",
+     "index": 2,
+     "text": "dfbda"
+    },
+    {
+     "do": "redo",
+     "text": "dfbda"
+    },
+    {
+     "do": "beginGroup",
+     "text": "dfbda"
+    },
+    {
+     "do": "insert",
+     "char": "é",
+     "text": "édfbda"
+    },
+    {
+     "do": "endGroup",
+     "text": "édfbda"
+    },
+    {
+     "do": "redo",
+     "text": "édfbda"
+    },
+    {
+     "do": "redo",
+     "text": "édfbda"
+    },
+    {
+     "do": "insert",
+     "index": 6,
+     "char": " ",
+     "text": "édfbda "
+    },
+    {
+     "do": "beginGroup",
+     "text": "édfbda "
+    },
+    {
+     "do": "delete",
+     "text": "dfbda "
+    },
+    {
+     "do": "redo",
+     "text": "dfbda "
+    },
+    {
+     "do": "endGroup",
+     "text": "dfbda "
+    },
+    {
+     "do": "delete",
+     "index": 1,
+     "text": "dbda "
+    },
+    {
+     "do": "insert",
+     "char": "b",
+     "text": "bdbda "
+    },
+    {
+     "do": "undo",
+     "text": "dbda "
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": "世",
+     "text": "d世bda "
+    },
+    {
+     "do": "insert",
+     "index": 3,
+     "char": "f",
+     "text": "d世bfda "
+    },
+    {
+     "do": "undo",
+     "text": "d世bda "
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": "世",
+     "text": "d世世bda "
+    },
+    {
+     "do": "insert",
+     "index": 2,
+     "char": "ü",
+     "text": "d世ü世bda "
+    },
+    {
+     "do": "redo",
+     "text": "d世ü世bda "
+    },
+    {
+     "do": "delete",
+     "index": 4,
+     "text": "d世ü世da "
+    },
+    {
+     "do": "redo",
+     "text": "d世ü世da "
+    },
+    {
+     "do": "undo",
+     "text": "d世ü世bda "
+    },
+    {
+     "do": "undo",
+     "text": "d世世bda "
+    }
+   ]
+  },
+  {
+   "name": "random session, seed 42",
+   "steps": [
+    {
+     "do": "insert",
+     "char": " ",
+     "text": " "
+    },
+    {
+     "do": "delete",
+     "text": ""
+    },
+    {
+     "do": "undo",
+     "text": " "
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": "b",
+     "text": " b"
+    },
+    {
+     "do": "undo",
+     "text": " "
+    },
+    {
+     "do": "insert",
+     "char": " ",
+     "text": "  "
+    },
+    {
+     "do": "delete",
+     "text": " "
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": " ",
+     "text": "  "
+    },
+    {
+     "do": "redo",
+     "text": "  "
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": "d",
+     "text": " d "
+    },
+    {
+     "do": "delete",
+     "index": 2,
+     "text": " d"
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": "h",
+     "text": " hd"
+    },
+    {
+     "do": "redo",
+     "text": " hd"
+    },
+    {
+     "do": "redo",
+     "text": " hd"
+    },
+    {
+     "do": "insert",
+     "index": 3,
+     "char": "g",
+     "text": " hdg"
+    },
+    {
+     "do": "insert",
+     "index": 3,
+     "char": "g",
+     "text": " hdgg"
+    },
+    {
+     "do": "undo",
+     "text": " hdg"
+    },
+    {
+     "do": "undo",
+     "text": " hd"
+    },
+    {
+     "do": "insert",
+     "index": 3,
+     "char": "h",
+     "text": " hdh"
+    },
+    {
+     "do": "insert",
+     "char": " ",
+     "text": "  hdh"
+    },
+    {
+     "do": "insert",
+     "char": "a",
+     "text": "a  hdh"
+    },
+    {
+     "do": "insert",
+     "char": "ü",
+     "text": "üa  hdh"
+    },
+    {
+     "do": "beginGroup",
+     "text": "üa  hdh"
+    },
+    {
+     "do": "insert",
+     "index": 7,
+     "char": " ",
+     "text": "üa  hdh "
+    },
+    {
+     "do": "undo",
+     "text": "üa  hdh"
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": "g",
+     "text": "üga  hdh"
+    },
+    {
+     "do": "redo",
+     "text": "üga  hdh"
+    },
+    {
+     "do": "insert",
+     "index": 6,
+     "char": "d",
+     "text": "üga  hddh"
+    },
+    {
+     "do": "delete",
+     "text": "ga  hddh"
+    },
+    {
+     "do": "endGroup",
+     "text": "ga  hddh"
+    },
+    {
+     "do": "beginGroup",
+     "text": "ga  hddh"
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": "h",
+     "text": "gha  hddh"
+    },
+    {
+     "do": "undo",
+     "text": "ga  hddh"
+    },
+    {
+     "do": "redo",
+     "text": "gha  hddh"
+    },
+    {
+     "do": "undo",
+     "text": "ga  hddh"
+    },
+    {
+     "do": "redo",
+     "text": "gha  hddh"
+    },
+    {
+     "do": "redo",
+     "text": "gha  hddh"
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": " ",
+     "text": "g ha  hddh"
+    },
+    {
+     "do": "endGroup",
+     "text": "g ha  hddh"
+    }
+   ]
+  },
+  {
+   "name": "random session, seed 43",
+   "steps": [
+    {
+     "do": "insert",
+     "char": " ",
+     "text": " "
+    },
+    {
+     "do": "beginGroup",
+     "text": " "
+    },
+    {
+     "do": "insert",
+     "char": "c",
+     "text": "c "
+    },
+    {
+     "do": "delete",
+     "text": " "
+    },
+    {
+     "do": "delete",
+     "text": ""
+    },
+    {
+     "do": "insert",
+     "char": "h",
+     "text": "h"
+    },
+    {
+     "do": "insert",
+     "char": " ",
+     "text": " h"
+    },
+    {
+     "do": "endGroup",
+     "text": " h"
+    },
+    {
+     "do": "delete",
+     "text": "h"
+    },
+    {
+     "do": "redo",
+     "text": "h"
+    },
+    {
+     "do": "delete",
+     "text": ""
+    },
+    {
+     "do": "beginGroup",
+     "text": ""
+    },
+    {
+     "do": "endGroup",
+     "text": ""
+    },
+    {
+     "do": "insert",
+     "char": "d",
+     "text": "d"
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": "c",
+     "text": "dc"
+    },
+    {
+     "do": "beginGroup",
+     "text": "dc"
+    },
+    {
+     "do": "insert",
+     "index": 2,
+     "char": "é",
+     "text": "dcé"
+    },
+    {
+     "do": "insert",
+     "index": 3,
+     "char": " ",
+     "text": "dcé "
+    },
+    {
+     "do": "insert",
+     "index": 4,
+     "char": "c",
+     "text": "dcé c"
+    },
+    {
+     "do": "undo",
+     "text": "dc"
+    },
+    {
+     "do": "undo",
+     "text": "d"
+    },
+    {
+     "do": "delete",
+     "text": ""
+    },
+    {
+     "do": "undo",
+     "text": "d"
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": "é",
+     "text": "dé"
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": "b",
+     "text": "dbé"
+    },
+    {
+     "do": "delete",
+     "index": 1,
+     "text": "dé"
+    },
+    {
+     "do": "insert",
+     "char": "b",
+     "text": "bdé"
+    },
+    {
+     "do": "endGroup",
+     "text": "bdé"
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": "世",
+     "text": "b世dé"
+    },
+    {
+     "do": "undo",
+     "text": "bdé"
+    },
+    {
+     "do": "undo",
+     "text": "d"
+    },
+    {
+     "do": "delete",
+     "text": ""
+    },
+    {
+     "do": "redo",
+     "text": ""
+    },
+    {
+     "do": "insert",
+     "char": "é",
+     "text": "é"
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": "a",
+     "text": "éa"
+    }
+   ]
+  },
+  {
+   "name": "random session, seed 44",
+   "steps": [
+    {
+     "do": "redo",
+     "text": ""
+    },
+    {
+     "do": "insert",
+     "char": "e",
+     "text": "e"
+    },
+    {
+     "do": "redo",
+     "text": "e"
+    },
+    {
+     "do": "insert",
+     "char": "世",
+     "text": "世e"
+    },
+    {
+     "do": "undo",
+     "text": "e"
+    },
+    {
+     "do": "delete",
+     "text": ""
+    },
+    {
+     "do": "redo",
+     "text": ""
+    },
+    {
+     "do": "undo",
+     "text": "e"
+    },
+    {
+     "do": "redo",
+     "text": ""
+    },
+    {
+     "do": "insert",
+     "char": "a",
+     "text": "a"
+    },
+    {
+     "do": "insert",
+     "char": "e",
+     "text": "ea"
+    },
+    {
+     "do": "redo",
+     "text": "ea"
+    },
+    {
+     "do": "delete",
+     "index": 1,
+     "text": "e"
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": "e",
+     "text": "ee"
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": "g",
+     "text": "ege"
+    },
+    {
+     "do": "redo",
+     "text": "ege"
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": "b",
+     "text": "ebge"
+    },
+    {
+     "do": "redo",
+     "text": "ebge"
+    },
+    {
+     "do": "delete",
+     "index": 2,
+     "text": "ebe"
+    },
+    {
+     "do": "insert",
+     "index": 2,
+     "char": "g",
+     "text": "ebge"
+    },
+    {
+     "do": "insert",
+     "index": 3,
+     "char": "d",
+     "text": "ebgde"
+    },
+    {
+     "do": "insert",
+     "index": 5,
+     "char": "世",
+     "text": "ebgde世"
+    },
+    {
+     "do": "delete",
+     "index": 2,
+     "text": "ebde世"
+    },
+    {
+     "do": "beginGroup",
+     "text": "ebde世"
+    },
+    {
+     "do": "undo",
+     "text": "ebgde世"
+    },
+    {
+     "do": "insert",
+     "index": 3,
+     "char": "g",
+     "text": "ebggde世"
+    },
+    {
+     "do": "endGroup",
+     "text": "ebggde世"
+    },
+    {
+     "do": "insert",
+     "index": 5,
+     "char": "b",
+     "text": "ebggdbe世"
+    },
+    {
+     "do": "beginGroup",
+     "text": "ebggdbe世"
+    },
+    {
+     "do": "undo",
+     "text": "ebggde世"
+    },
+    {
+     "do": "insert",
+     "index": 2,
+     "char": "ü",
+     "text": "ebüggde世"
+    },
+    {
+     "do": "redo",
+     "text": "ebüggde世"
+    },
+    {
+     "do": "redo",
+     "text": "ebüggde世"
+    },
+    {
+     "do": "insert",
+     "index": 2,
+     "char": "f",
+     "text": "ebfüggde世"
+    },
+    {
+     "do": "endGroup",
+     "text": "ebfüggde世"
+    },
+    {
+     "do": "insert",
+     "index": 2,
+     "char": "c",
+     "text": "ebcfüggde世"
+    },
+    {
+     "do": "insert",
+     "index": 8,
+     "char": "世",
+     "text": "ebcfüggd世e世"
+    }
+   ]
+  },
+  {
+   "name": "random session, seed 45",
+   "steps": [
+    {
+     "do": "insert",
+     "char": "g",
+     "text": "g"
+    },
+    {
+     "do": "undo",
+     "text": ""
+    },
+    {
+     "do": "insert",
+     "char": " ",
+     "text": " "
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": "d",
+     "text": " d"
+    },
+    {
+     "do": "insert",
+     "char": "e",
+     "text": "e d"
+    },
+    {
+     "do": "delete",
+     "index": 1,
+     "text": "ed"
+    },
+    {
+     "do": "insert",
+     "char": "f",
+     "text": "fed"
+    },
+    {
+     "do": "delete",
+     "index": 1,
+     "text": "fd"
+    },
+    {
+     "do": "undo",
+     "text": "fed"
+    },
+    {
+     "do": "insert",
+     "char": "a",
+     "text": "afed"
+    },
+    {
+     "do": "delete",
+     "index": 2,
+     "text": "afd"
+    },
+    {
+     "do": "beginGroup",
+     "text": "afd"
+    },
+    {
+     "do": "insert",
+     "char": "世",
+     "text": "世afd"
+    },
+    {
+     "do": "undo",
+     "text": "afd"
+    },
+    {
+     "do": "delete",
+     "text": "fd"
+    },
+    {
+     "do": "undo",
+     "text": "afd"
+    },
+    {
+     "do": "delete",
+     "index": 1,
+     "text": "ad"
+    },
+    {
+     "do": "insert",
+     "index": 2,
+     "char": "c",
+     "text": "adc"
+    },
+    {
+     "do": "undo",
+     "text": "afd"
+    },
+    {
+     "do": "insert",
+     "index": 2,
+     "char": " ",
+     "text": "af d"
+    },
+    {
+     "do": "insert",
+     "index": 4,
+     "char": "ü",
+     "text": "af dü"
+    },
+    {
+     "do": "redo",
+     "text": "af dü"
+    },
+    {
+     "do": "insert",
+     "index": 5,
+     "char": "a",
+     "text": "af düa"
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": "e",
+     "text": "aef düa"
+    },
+    {
+     "do": "endGroup",
+     "text": "aef düa"
+    },
+    {
+     "do": "redo",
+     "text": "aef düa"
+    },
+    {
+     "do": "delete",
+     "index": 2,
+     "text": "ae düa"
+    },
+    {
+     "do": "delete",
+     "text": "e düa"
+    },
+    {
+     "do": "insert",
+     "index": 3,
+     "char": "ü",
+     "text": "e düüa"
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": " ",
+     "text": "e  düüa"
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": "c",
+     "text": "ec  düüa"
+    },
+    {
+     "do": "delete",
+     "index": 6,
+     "text": "ec  düa"
+    },
+    {
+     "do": "delete",
+     "index": 1,
+     "text": "e  düa"
+    },
+    {
+     "do": "delete",
+     "index": 3,
+     "text": "e  üa"
+    },
+    {
+     "do": "undo",
+     "text": "e  düa"
+    },
+    {
+     "do": "undo",
+     "text": "ec  düa"
+    },
+    {
+     "do": "insert",
+     "index": 2,
+     "char": "世",
+     "text": "ec世  düa"
+    },
+    {
+     "do": "redo",
+     "text": "ec世  düa"
+    },
+    {
+     "do": "redo",
+     "text": "ec世  düa"
+    }
+   ]
+  },
+  {
+   "name": "random session, seed 46",
+   "steps": [
+    {
+     "do": "undo",
+     "text": ""
+    },
+    {
+     "do": "insert",
+     "char": "ü",
+     "text": "ü"
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": "b",
+     "text": "üb"
+    },
+    {
+     "do": "delete",
+     "text": "b"
+    },
+    {
+     "do": "insert",
+     "char": "d",
+     "text": "db"
+    },
+    {
+     "do": "delete",
+     "text": "b"
+    },
+    {
+     "do": "redo",
+     "text": "b"
+    },
+    {
+     "do": "delete",
+     "text": ""
+    },
+    {
+     "do": "undo",
+     "text": "b"
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": "g",
+     "text": "bg"
+    },
+    {
+     "do": "redo",
+     "text": "bg"
+    },
+    {
+     "do": "undo",
+     "text": "b"
+    },
+    {
+     "do": "beginGroup",
+     "text": "b"
+    },
+    {
+     "do": "redo",
+     "text": "bg"
+    },
+    {
+     "do": "delete",
+     "index": 1,
+     "text": "b"
+    },
+    {
+     "do": "delete",
+     "text": ""
+    },
+    {
+     "do": "insert",
+     "char": "h",
+     "text": "h"
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": "f",
+     "text": "hf"
+    },
+    {
+     "do": "undo",
+     "text": "bg"
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": "h",
+     "text": "bhg"
+    },
+    {
+     "do": "insert",
+     "index": 3,
+     "char": "g",
+     "text": "bhgg"
+    },
+    {
+     "do": "redo",
+     "text": "bhgg"
+    },
+    {
+     "do": "undo",
+     "text": "bg"
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": "ü",
+     "text": "büg"
+    },
+    {
+     "do": "redo",
+     "text": "büg"
+    },
+    {
+     "do": "insert",
+     "char": "a",
+     "text": "abüg"
+    },
+    {
+     "do": "insert",
+     "index": 3,
+     "char": " ",
+     "text": "abü g"
+    },
+    {
+     "do": "insert",
+     "index": 2,
+     "char": "c",
+     "text": "abcü g"
+    },
+    {
+     "do": "insert",
+     "index": 3,
+     "char": "d",
+     "text": "abcdü g"
+    },
+    {
+     "do": "undo",
+     "text": "bg"
+    },
+    {
+     "do": "undo",
+     "text": "b"
+    },
+    {
+     "do": "undo",
+     "text": "db"
+    },
+    {
+     "do": "endGroup",
+     "text": "db"
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": "a",
+     "text": "dab"
+    },
+    {
+     "do": "insert",
+     "index": 2,
+     "char": "é",
+     "text": "daéb"
+    },
+    {
+     "do": "undo",
+     "text": "dab"
+    },
+    {
+     "do": "insert",
+     "char": "d",
+     "text": "ddab"
+    }
+   ]
+  },
+  {
+   "name": "random session, seed 47",
+   "steps": [
+    {
+     "do": "insert",
+     "char": "h",
+     "text": "h"
+    },
+    {
+     "do": "delete",
+     "text": ""
+    },
+    {
+     "do": "insert",
+     "char": " ",
+     "text": " "
+    },
+    {
+     "do": "redo",
+     "text": " "
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": "a",
+     "text": " a"
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": "é",
+     "text": " éa"
+    },
+    {
+     "do": "insert",
+     "char": "c",
+     "text": "c éa"
+    },
+    {
+     "do": "redo",
+     "text": "c éa"
+    },
+    {
+     "do": "insert",
+     "index": 4,
+     "char": "b",
+     "text": "c éab"
+    },
+    {
+     "do": "redo",
+     "text": "c éab"
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": "a",
+     "text": "ca éab"
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": "d",
+     "text": "cda éab"
+    },
+    {
+     "do": "beginGroup",
+     "text": "cda éab"
+    },
+    {
+     "do": "undo",
+     "text": "ca éab"
+    },
+    {
+     "do": "delete",
+     "index": 2,
+     "text": "caéab"
+    },
+    {
+     "do": "insert",
+     "index": 4,
+     "char": "b",
+     "text": "caéabb"
+    },
+    {
+     "do": "insert",
+     "index": 6,
+     "char": "d",
+     "text": "caéabbd"
+    },
+    {
+     "do": "insert",
+     "index": 7,
+     "char": "a",
+     "text": "caéabbda"
+    },
+    {
+     "do": "insert",
+     "index": 8,
+     "char": "b",
+     "text": "caéabbdab"
+    },
+    {
+     "do": "delete",
+     "index": 4,
+     "text": "caéabdab"
+    },
+    {
+     "do": "redo",
+     "text": "caéabdab"
+    },
+    {
+     "do": "undo",
+     "text": "ca éab"
+    },
+    {
+     "do": "endGroup",
+     "text": "ca éab"
+    },
+    {
+     "do": "insert",
+     "char": "é",
+     "text": "éca éab"
+    },
+    {
+     "do": "redo",
+     "text": "éca éab"
+    },
+    {
+     "do": "delete",
+     "index": 6,
+     "text": "éca éa"
+    },
+    {
+     "do": "undo",
+     "text": "éca éab"
+    },
+    {
+     "do": "delete",
+     "index": 5,
+     "text": "éca éb"
+    },
+    {
+     "do": "undo",
+     "text": "éca éab"
+    },
+    {
+     "do": "redo",
+     "text": "éca éb"
+    },
+    {
+     "do": "insert",
+     "index": 5,
+     "char": "f",
+     "text": "éca éfb"
+    },
+    {
+     "do": "redo",
+     "text": "éca éfb"
+    },
+    {
+     "do": "insert",
+     "index": 2,
+     "char": "世",
+     "text": "éc世a éfb"
+    },
+    {
+     "do": "insert",
+     "index": 8,
+     "char": "f",
+     "text": "éc世a éfbf"
+    },
+    {
+     "do": "insert",
+     "index": 5,
+     "char": "h",
+     "text": "éc世a héfbf"
+    },
+    {
+     "do": "undo",
+     "text": "éc世a éfbf"
+    },
+    {
+     "do": "undo",
+     "text": "éc世a éfb"
+    },
+    {
+     "do": "insert",
+     "index": 6,
+     "char": "é",
+     "text": "éc世a ééfb"
+    },
+    {
+     "do": "insert",
+     "index": 6,
+     "char": "d",
+     "text": "éc世a édéfb"
+    }
+   ]
+  },
+  {
+   "name": "random session, seed 48",
+   "steps": [
+    {
+     "do": "redo",
+     "text": ""
+    },
+    {
+     "do": "insert",
+     "char": "d",
+     "text": "d"
+    },
+    {
+     "do": "delete",
+     "text": ""
+    },
+    {
+     "do": "insert",
+     "char": "g",
+     "text": "g"
+    },
+    {
+     "do": "delete",
+     "text": ""
+    },
+    {
+     "do": "redo",
+     "text": ""
+    },
+    {
+     "do": "beginGroup",
+     "text": ""
+    },
+    {
+     "do": "insert",
+     "char": "c",
+     "text": "c"
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": "ü",
+     "text": "cü"
+    },
+    {
+     "do": "delete",
+     "index": 1,
+     "text": "c"
+    },
+    {
+     "do": "undo",
+     "text": ""
+    },
+    {
+     "do": "endGroup",
+     "text": ""
+    },
+    {
+     "do": "insert",
+     "char": "h",
+     "text": "h"
+    },
+    {
+     "do": "insert",
+     "char": "e",
+     "text": "eh"
+    },
+    {
+     "do": "redo",
+     "text": "eh"
+    },
+    {
+     "do": "delete",
+     "text": "h"
+    },
+    {
+     "do": "undo",
+     "text": "eh"
+    },
+    {
+     "do": "redo",
+     "text": "h"
+    },
+    {
+     "do": "delete",
+     "text": ""
+    },
+    {
+     "do": "insert",
+     "char": "d",
+     "text": "d"
+    },
+    {
+     "do": "undo",
+     "text": ""
+    },
+    {
+     "do": "undo",
+     "text": "h"
+    },
+    {
+     "do": "delete",
+     "text": ""
+    },
+    {
+     "do": "insert",
+     "char": " ",
+     "text": " "
+    },
+    {
+     "do": "insert",
+     "char": "g",
+     "text": "g "
+    },
+    {
+     "do": "delete",
+     "text": " "
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": "h",
+     "text": " h"
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": "ü",
+     "text": " üh"
+    },
+    {
+     "do": "undo",
+     "text": " h"
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": " ",
+     "text": "  h"
+    },
+    {
+     "do": "insert",
+     "index": 3,
+     "char": "h",
+     "text": "  hh"
+    },
+    {
+     "do": "insert",
+     "index": 3,
+     "char": "é",
+     "text": "  héh"
+    },
+    {
+     "do": "insert",
+     "char": "b",
+     "text": "b  héh"
+    },
+    {
+     "do": "insert",
+     "index": 2,
+     "char": "a",
+     "text": "b a héh"
+    },
+    {
+     "do": "delete",
+     "text": " a héh"
+    },
+    {
+     "do": "insert",
+     "index": 5,
+     "char": "c",
+     "text": " a héch"
+    }
+   ]
+  },
+  {
+   "name": "random session, seed 49",
+   "steps": [
+    {
+     "do": "insert",
+     "char": "g",
+     "text": "g"
+    },
+    {
+     "do": "redo",
+     "text": "g"
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": "ü",
+     "text": "gü"
+    },
+    {
+     "do": "redo",
+     "text": "gü"
+    },
+    {
+     "do": "beginGroup",
+     "text": "gü"
+    },
+    {
+     "do": "redo",
+     "text": "gü"
+    },
+    {
+     "do": "insert",
+     "char": "a",
+     "text": "agü"
+    },
+    {
+     "do": "undo",
+     "text": "gü"
+    },
+    {
+     "do": "undo",
+     "text": "g"
+    },
+    {
+     "do": "insert",
+     "char": "é",
+     "text": "ég"
+    },
+    {
+     "do": "insert",
+     "index": 2,
+     "char": " ",
+     "text": "ég "
+    },
+    {
+     "do": "redo",
+     "text": "ég "
+    },
+    {
+     "do": "insert",
+     "index": 3,
+     "char": "e",
+     "text": "ég e"
+    },
+    {
+     "do": "redo",
+     "text": "ég e"
+    },
+    {
+     "do": "undo",
+     "text": "g"
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": "h",
+     "text": "gh"
+    },
+    {
+     "do": "endGroup",
+     "text": "gh"
+    },
+    {
+     "do": "insert",
+     "char": "f",
+     "text": "fgh"
+    },
+    {
+     "do": "insert",
+     "index": 2,
+     "char": "g",
+     "text": "fggh"
+    },
+    {
+     "do": "insert",
+     "index": 4,
+     "char": "é",
+     "text": "fgghé"
+    },
+    {
+     "do": "redo",
+     "text": "fgghé"
+    },
+    {
+     "do": "redo",
+     "text": "fgghé"
+    },
+    {
+     "do": "insert",
+     "char": "e",
+     "text": "efgghé"
+    },
+    {
+     "do": "undo",
+     "text": "fgghé"
+    },
+    {
+     "do": "undo",
+     "text": "fggh"
+    },
+    {
+     "do": "beginGroup",
+     "text": "fggh"
+    },
+    {
+     "do": "redo",
+     "text": "fgghé"
+    },
+    {
+     "do": "endGroup",
+     "text": "fgghé"
+    },
+    {
+     "do": "delete",
+     "index": 4,
+     "text": "fggh"
+    },
+    {
+     "do": "redo",
+     "text": "fggh"
+    },
+    {
+     "do": "undo",
+     "text": "fgghé"
+    },
+    {
+     "do": "insert",
+     "index": 4,
+     "char": "d",
+     "text": "fgghdé"
+    },
+    {
+     "do": "insert",
+     "char": "f",
+     "text": "ffgghdé"
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": "e",
+     "text": "fefgghdé"
+    },
+    {
+     "do": "undo",
+     "text": "ffgghdé"
+    },
+    {
+     "do": "insert",
+     "index": 6,
+     "char": "é",
+     "text": "ffgghdéé"
+    },
+    {
+     "do": "insert",
+     "index": 5,
+     "char": "b",
+     "text": "ffgghbdéé"
+    },
+    {
+     "do": "insert",
+     "index": 5,
+     "char": "ü",
+     "text": "ffgghübdéé"
+    },
+    {
+     "do": "insert",
+     "index": 8,
+     "char": "h",
+     "text": "ffgghübdhéé"
+    },
+    {
+     "do": "undo",
+     "text": "ffgghübdéé"
+    }
+   ]
+  },
+  {
+   "name": "random session, seed 50",
+   "steps": [
+    {
+     "do": "undo",
+     "text": ""
+    },
+    {
+     "do": "redo",
+     "text": ""
+    },
+    {
+     "do": "redo",
+     "text": ""
+    },
+    {
+     "do": "insert",
+     "char": "g",
+     "text": "g"
+    },
+    {
+     "do": "delete",
+     "text": ""
+    },
+    {
+     "do": "undo",
+     "text": "g"
+    },
+    {
+     "do": "undo",
+     "text": ""
+    },
+    {
+     "do": "undo",
+     "text": ""
+    },
+    {
+     "do": "undo",
+     "text": ""
+    },
+    {
+     "do": "redo",
+     "text": "g"
+    },
+    {
+     "do": "delete",
+     "text": ""
+    },
+    {
+     "do": "redo",
+     "text": ""
+    },
+    {
+     "do": "undo",
+     "text": "g"
+    },
+    {
+     "do": "delete",
+     "text": ""
+    },
+    {
+     "do": "undo",
+     "text": "g"
+    },
+    {
+     "do": "redo",
+     "text": ""
+    },
+    {
+     "do": "insert",
+     "char": "h",
+     "text": "h"
+    },
+    {
+     "do": "insert",
+     "char": "g",
+     "text": "gh"
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": "h",
+     "text": "ghh"
+    },
+    {
+     "do": "delete",
+     "index": 2,
+     "text": "gh"
+    },
+    {
+     "do": "beginGroup",
+     "text": "gh"
+    },
+    {
+     "do": "insert",
+     "index": 2,
+     "char": "c",
+     "text": "ghc"
+    },
+    {
+     "do": "insert",
+     "index": 2,
+     "char": " ",
+     "text": "gh c"
+    },
+    {
+     "do": "insert",
+     "index": 4,
+     "char": "f",
+     "text": "gh cf"
+    },
+    {
+     "do": "insert",
+     "index": 5,
+     "char": "b",
+     "text": "gh cfb"
+    },
+    {
+     "do": "insert",
+     "index": 5,
+     "char": " ",
+     "text": "gh cf b"
+    },
+    {
+     "do": "redo",
+     "text": "gh cf b"
+    },
+    {
+     "do": "undo",
+     "text": "gh"
+    },
+    {
+     "do": "redo",
+     "text": "gh cf b"
+    },
+    {
+     "do": "redo",
+     "text": "gh cf b"
+    },
+    {
+     "do": "undo",
+     "text": "gh"
+    },
+    {
+     "do": "insert",
+     "index": 2,
+     "char": "ü",
+     "text": "ghü"
+    },
+    {
+     "do": "endGroup",
+     "text": "ghü"
+    },
+    {
+     "do": "insert",
+     "char": "世",
+     "text": "世ghü"
+    },
+    {
+     "do": "redo",
+     "text": "世ghü"
+    },
+    {
+     "do": "delete",
+     "index": 2,
+     "text": "世gü"
+    }
+   ]
+  },
+  {
+   "name": "random session, seed 51",
+   "steps": [
+    {
+     "do": "insert",
+     "char": "e",
+     "text": "e"
+    },
+    {
+     "do": "delete",
+     "text": ""
+    },
+    {
+     "do": "redo",
+     "text": ""
+    },
+    {
+     "do": "insert",
+     "char": "é",
+     "text": "é"
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": "ü",
+     "text": "éü"
+    },
+    {
+     "do": "delete",
+     "index": 1,
+     "text": "é"
+    },
+    {
+     "do": "redo",
+     "text": "é"
+    },
+    {
+     "do": "delete",
+     "text": ""
+    },
+    {
+     "do": "undo",
+     "text": "é"
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": "d",
+     "text": "éd"
+    },
+    {
+     "do": "undo",
+     "text": "é"
+    },
+    {
+     "do": "redo",
+     "text": "éd"
+    },
+    {
+     "do": "insert",
+     "index": 2,
+     "char": "g",
+     "text": "édg"
+    },
+    {
+     "do": "insert",
+     "char": "世",
+     "text": "世édg"
+    },
+    {
+     "do": "delete",
+     "text": "édg"
+    },
+    {
+     "do": "insert",
+     "index": 3,
+     "char": "a",
+     "text": "édga"
+    },
+    {
+     "do": "redo",
+     "text": "édga"
+    },
+    {
+     "do": "beginGroup",
+     "text": "édga"
+    },
+    {
+     "do": "insert",
+     "index": 3,
+     "char": "a",
+     "text": "édgaa"
+    },
+    {
+     "do": "undo",
+     "text": "édga"
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": "g",
+     "text": "égdga"
+    },
+    {
+     "do": "undo",
+     "text": "édga"
+    },
+    {
+     "do": "undo",
+     "text": "édg"
+    },
+    {
+     "do": "delete",
+     "text": "dg"
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": "h",
+     "text": "dhg"
+    },
+    {
+     "do": "endGroup",
+     "text": "dhg"
+    },
+    {
+     "do": "beginGroup",
+     "text": "dhg"
+    },
+    {
+     "do": "insert",
+     "char": "h",
+     "text": "hdhg"
+    },
+    {
+     "do": "insert",
+     "index": 4,
+     "char": "h",
+     "text": "hdhgh"
+    },
+    {
+     "do": "undo",
+     "text": "dhg"
+    },
+    {
+     "do": "insert",
+     "char": "d",
+     "text": "ddhg"
+    },
+    {
+     "do": "redo",
+     "text": "ddhg"
+    },
+    {
+     "do": "redo",
+     "text": "ddhg"
+    },
+    {
+     "do": "insert",
+     "char": " ",
+     "text": " ddhg"
+    },
+    {
+     "do": "undo",
+     "text": "dhg"
+    },
+    {
+     "do": "insert",
+     "char": "b",
+     "text": "bdhg"
+    },
+    {
+     "do": "insert",
+     "index": 4,
+     "char": "g",
+     "text": "bdhgg"
+    },
+    {
+     "do": "insert",
+     "index": 2,
+     "char": "c",
+     "text": "bdchgg"
+    },
+    {
+     "do": "endGroup",
+     "text": "bdchgg"
+    }
+   ]
+  },
+  {
+   "name": "random session, seed 52",
+   "steps": [
+    {
+     "do": "undo",
+     "text": ""
+    },
+    {
+     "do": "insert",
+     "char": "a",
+     "text": "a"
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": "g",
+     "text": "ag"
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": "c",
+     "text": "acg"
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": "世",
+     "text": "a世cg"
+    },
+    {
+     "do": "delete",
+     "index": 2,
+     "text": "a世g"
+    },
+    {
+     "do": "insert",
+     "index": 3,
+     "char": "ü",
+     "text": "a世gü"
+    },
+    {
+     "do": "undo",
+     "text": "a世g"
+    },
+    {
+     "do": "insert",
+     "index": 3,
+     "char": "b",
+     "text": "a世gb"
+    },
+    {
+     "do": "redo",
+     "text": "a世gb"
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": "f",
+     "text": "af世gb"
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": " ",
+     "text": "a f世gb"
+    },
+    {
+     "do": "delete",
+     "index": 3,
+     "text": "a fgb"
+    },
+    {
+     "do": "insert",
+     "char": "a",
+     "text": "aa fgb"
+    },
+    {
+     "do": "insert",
+     "index": 4,
+     "char": "ü",
+     "text": "aa fügb"
+    },
+    {
+     "do": "insert",
+     "index": 3,
+     "char": "g",
+     "text": "aa gfügb"
+    },
+    {
+     "do": "undo",
+     "text": "aa fügb"
+    },
+    {
+     "do": "insert",
+     "index": 5,
+     "char": "h",
+     "text": "aa fühgb"
+    },
+    {
+     "do": "redo",
+     "text": "aa fühgb"
+    },
+    {
+     "do": "delete",
+     "index": 7,
+     "text": "aa fühg"
+    },
+    {
+     "do": "delete",
+     "index": 3,
+     "text": "aa ühg"
+    },
+    {
+     "do": "beginGroup",
+     "text": "aa ühg"
+    },
+    {
+     "do": "insert",
+     "index": 4,
+     "char": "b",
+     "text": "aa übhg"
+    },
+    {
+     "do": "redo",
+     "text": "aa übhg"
+    },
+    {
+     "do": "redo",
+     "text": "aa übhg"
+    },
+    {
+     "do": "undo",
+     "text": "aa ühg"
+    },
+    {
+     "do": "endGroup",
+     "text": "aa ühg"
+    },
+    {
+     "do": "delete",
+     "index": 3,
+     "text": "aa hg"
+    },
+    {
+     "do": "redo",
+     "text": "aa hg"
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": "b",
+     "text": "aba hg"
+    },
+    {
+     "do": "redo",
+     "text": "aba hg"
+    },
+    {
+     "do": "beginGroup",
+     "text": "aba hg"
+    },
+    {
+     "do": "delete",
+     "text": "ba hg"
+    },
+    {
+     "do": "insert",
+     "char": "世",
+     "text": "世ba hg"
+    },
+    {
+     "do": "redo",
+     "text": "世ba hg"
+    },
+    {
+     "do": "insert",
+     "char": "c",
+     "text": "c世ba hg"
+    },
+    {
+     "do": "redo",
+     "text": "c世ba hg"
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": "c",
+     "text": "cc世ba hg"
+    },
+    {
+     "do": "insert",
+     "index": 4,
+     "char": "e",
+     "text": "cc世bea hg"
+    },
+    {
+     "do": "insert",
+     "index": 8,
+     "char": "c",
+     "text": "cc世bea hcg"
+    },
+    {
+     "do": "endGroup",
+     "text": "cc世bea hcg"
+    }
+   ]
+  },
+  {
+   "name": "random session, seed 53",
+   "steps": [
+    {
+     "do": "undo",
+     "text": ""
+    },
+    {
+     "do": "undo",
+     "text": ""
+    },
+    {
+     "do": "insert",
+     "char": "g",
+     "text": "g"
+    },
+    {
+     "do": "undo",
+     "text": ""
+    },
+    {
+     "do": "insert",
+     "char": "d",
+     "text": "d"
+    },
+    {
+     "do": "insert",
+     "char": "g",
+     "text": "gd"
+    },
+    {
+     "do": "beginGroup",
+     "text": "gd"
+    },
+    {
+     "do": "undo",
+     "text": "d"
+    },
+    {
+     "do": "undo",
+     "text": ""
+    },
+    {
+     "do": "insert",
+     "char": "é",
+     "text": "é"
+    },
+    {
+     "do": "insert",
+     "char": " ",
+     "text": " é"
+    },
+    {
+     "do": "redo",
+     "text": " é"
+    },
+    {
+     "do": "undo",
+     "text": ""
+    },
+    {
+     "do": "endGroup",
+     "text": ""
+    },
+    {
+     "do": "beginGroup",
+     "text": ""
+    },
+    {
+     "do": "undo",
+     "text": ""
+    },
+    {
+     "do": "insert",
+     "char": " ",
+     "text": " "
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": "h",
+     "text": " h"
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": "d",
+     "text": " dh"
+    },
+    {
+     "do": "insert",
+     "char": "g",
+     "text": "g dh"
+    },
+    {
+     "do": "undo",
+     "text": ""
+    },
+    {
+     "do": "insert",
+     "char": "世",
+     "text": "世"
+    },
+    {
+     "do": "undo",
+     "text": ""
+    },
+    {
+     "do": "undo",
+     "text": ""
+    },
+    {
+     "do": "insert",
+     "char": "f",
+     "text": "f"
+    },
+    {
+     "do": "undo",
+     "text": ""
+    },
+    {
+     "do": "insert",
+     "char": "f",
+     "text": "f"
+    },
+    {
+     "do": "undo",
+     "text": ""
+    },
+    {
+     "do": "redo",
+     "text": "f"
+    },
+    {
+     "do": "undo",
+     "text": ""
+    },
+    {
+     "do": "insert",
+     "char": "e",
+     "text": "e"
+    },
+    {
+     "do": "insert",
+     "char": "c",
+     "text": "ce"
+    },
+    {
+     "do": "endGroup",
+     "text": "ce"
+    },
+    {
+     "do": "delete",
+     "index": 1,
+     "text": "c"
+    },
+    {
+     "do": "undo",
+     "text": "ce"
+    },
+    {
+     "do": "beginGroup",
+     "text": "ce"
+    },
+    {
+     "do": "endGroup",
+     "text": "ce"
+    },
+    {
+     "do": "undo",
+     "text": ""
+    }
+   ]
+  },
+  {
+   "name": "random session, seed 54",
+   "steps": [
+    {
+     "do": "insert",
+     "char": "c",
+     "text": "c"
+    },
+    {
+     "do": "undo",
+     "text": ""
+    },
+    {
+     "do": "insert",
+     "char": "d",
+     "text": "d"
+    },
+    {
+     "do": "delete",
+     "text": ""
+    },
+    {
+     "do": "redo",
+     "text": ""
+    },
+    {
+     "do": "insert",
+     "char": "g",
+     "text": "g"
+    },
+    {
+     "do": "insert",
+     "char": "b",
+     "text": "bg"
+    },
+    {
+     "do": "redo",
+     "text": "bg"
+    },
+    {
+     "do": "beginGroup",
+     "text": "bg"
+    },
+    {
+     "do": "redo",
+     "text": "bg"
+    },
+    {
+     "do": "delete",
+     "index": 1,
+     "text": "b"
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": "世",
+     "text": "b世"
+    },
+    {
+     "do": "undo",
+     "text": "bg"
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": "g",
+     "text": "bgg"
+    },
+    {
+     "do": "undo",
+     "text": "bg"
+    },
+    {
+     "do": "undo",
+     "text": "g"
+    },
+    {
+     "do": "redo",
+     "text": "bg"
+    },
+    {
+     "do": "endGroup",
+     "text": "bg"
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": "ü",
+     "text": "büg"
+    },
+    {
+     "do": "insert",
+     "char": "e",
+     "text": "ebüg"
+    },
+    {
+     "do": "redo",
+     "text": "ebüg"
+    },
+    {
+     "do": "beginGroup",
+     "text": "ebüg"
+    },
+    {
+     "do": "undo",
+     "text": "büg"
+    },
+    {
+     "do": "redo",
+     "text": "ebüg"
+    },
+    {
+     "do": "delete",
+     "index": 3,
+     "text": "ebü"
+    },
+    {
+     "do": "insert",
+     "index": 3,
+     "char": "é",
+     "text": "ebüé"
+    },
+    {
+     "do": "redo",
+     "text": "ebüé"
+    },
+    {
+     "do": "endGroup",
+     "text": "ebüé"
+    },
+    {
+     "do": "undo",
+     "text": "ebüg"
+    },
+    {
+     "do": "undo",
+     "text": "büg"
+    },
+    {
+     "do": "beginGroup",
+     "text": "büg"
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": "c",
+     "text": "bcüg"
+    },
+    {
+     "do": "delete",
+     "index": 1,
+     "text": "büg"
+    },
+    {
+     "do": "undo",
+     "text": "büg"
+    },
+    {
+     "do": "endGroup",
+     "text": "büg"
+    },
+    {
+     "do": "insert",
+     "char": "c",
+     "text": "cbüg"
+    },
+    {
+     "do": "redo",
+     "text": "cbüg"
+    },
+    {
+     "do": "redo",
+     "text": "cbüg"
+    },
+    {
+     "do": "delete",
+     "index": 2,
+     "text": "cbg"
+    }
+   ]
+  },
+  {
+   "name": "random session, seed 55",
+   "steps": [
+    {
+     "do": "insert",
+     "char": "d",
+     "text": "d"
+    },
+    {
+     "do": "undo",
+     "text": ""
+    },
+    {
+     "do": "insert",
+     "char": "b",
+     "text": "b"
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": "é",
+     "text": "bé"
+    },
+    {
+     "do": "insert",
+     "index": 2,
+     "char": "a",
+     "text": "béa"
+    },
+    {
+     "do": "insert",
+     "char": "a",
+     "text": "abéa"
+    },
+    {
+     "do": "delete",
+     "index": 1,
+     "text": "aéa"
+    },
+    {
+     "do": "insert",
+     "char": " ",
+     "text": " aéa"
+    },
+    {
+     "do": "redo",
+     "text": " aéa"
+    },
+    {
+     "do": "undo",
+     "text": "aéa"
+    },
+    {
+     "do": "insert",
+     "index": 2,
+     "char": " ",
+     "text": "aé a"
+    },
+    {
+     "do": "insert",
+     "char": "a",
+     "text": "aaé a"
+    },
+    {
+     "do": "redo",
+     "text": "aaé a"
+    },
+    {
+     "do": "delete",
+     "index": 1,
+     "text": "aé a"
+    },
+    {
+     "do": "redo",
+     "text": "aé a"
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": "c",
+     "text": "acé a"
+    },
+    {
+     "do": "undo",
+     "text": "aé a"
+    },
+    {
+     "do": "insert",
+     "index": 4,
+     "char": "世",
+     "text": "aé a世"
+    },
+    {
+     "do": "undo",
+     "text": "aé a"
+    },
+    {
+     "do": "delete",
+     "index": 1,
+     "text": "a a"
+    },
+    {
+     "do": "insert",
+     "index": 3,
+     "char": "é",
+     "text": "a aé"
+    },
+    {
+     "do": "insert",
+     "index": 2,
+     "char": "é",
+     "text": "a éaé"
+    },
+    {
+     "do": "insert",
+     "index": 2,
+     "char": "世",
+     "text": "a 世éaé"
+    },
+    {
+     "do": "undo",
+     "text": "a éaé"
+    },
+    {
+     "do": "delete",
+     "index": 1,
+     "text": "aéaé"
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": "é",
+     "text": "aééaé"
+    },
+    {
+     "do": "redo",
+     "text": "aééaé"
+    },
+    {
+     "do": "redo",
+     "text": "aééaé"
+    },
+    {
+     "do": "delete",
+     "index": 2,
+     "text": "aéaé"
+    },
+    {
+     "do": "delete",
+     "text": "éaé"
+    },
+    {
+     "do": "redo",
+     "text": "éaé"
+    },
+    {
+     "do": "beginGroup",
+     "text": "éaé"
+    },
+    {
+     "do": "insert",
+     "index": 3,
+     "char": "f",
+     "text": "éaéf"
+    },
+    {
+     "do": "delete",
+     "index": 3,
+     "text": "éaé"
+    },
+    {
+     "do": "delete",
+     "text": "aé"
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": "f",
+     "text": "afé"
+    },
+    {
+     "do": "redo",
+     "text": "afé"
+    },
+    {
+     "do": "delete",
+     "index": 1,
+     "text": "aé"
+    },
+    {
+     "do": "undo",
+     "text": "éaé"
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": " ",
+     "text": "é aé"
+    },
+    {
+     "do": "endGroup",
+     "text": "é aé"
+    }
+   ]
+  },
+  {
+   "name": "random session, seed 56",
+   "steps": [
+    {
+     "do": "undo",
+     "text": ""
+    },
+    {
+     "do": "insert",
+     "char": "b",
+     "text": "b"
+    },
+    {
+     "do": "insert",
+     "char": "c",
+     "text": "cb"
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": "é",
+     "text": "céb"
+    },
+    {
+     "do": "delete",
+     "text": "éb"
+    },
+    {
+     "do": "insert",
+     "char": "g",
+     "text": "géb"
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": "g",
+     "text": "ggéb"
+    },
+    {
+     "do": "insert",
+     "index": 3,
+     "char": "c",
+     "text": "ggécb"
+    },
+    {
+     "do": "undo",
+     "text": "ggéb"
+    },
+    {
+     "do": "undo",
+     "text": "géb"
+    },
+    {
+     "do": "insert",
+     "char": " ",
+     "text": " géb"
+    },
+    {
+     "do": "beginGroup",
+     "text": " géb"
+    },
+    {
+     "do": "delete",
+     "index": 1,
+     "text": " éb"
+    },
+    {
+     "do": "redo",
+     "text": " éb"
+    },
+    {
+     "do": "endGroup",
+     "text": " éb"
+    },
+    {
+     "do": "delete",
+     "index": 1,
+     "text": " b"
+    },
+    {
+     "do": "delete",
+     "index": 1,
+     "text": " "
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": "g",
+     "text": " g"
+    },
+    {
+     "do": "redo",
+     "text": " g"
+    },
+    {
+     "do": "insert",
+     "index": 2,
+     "char": "d",
+     "text": " gd"
+    },
+    {
+     "do": "beginGroup",
+     "text": " gd"
+    },
+    {
+     "do": "undo",
+     "text": " g"
+    },
+    {
+     "do": "redo",
+     "text": " gd"
+    },
+    {
+     "do": "endGroup",
+     "text": " gd"
+    },
+    {
+     "do": "delete",
+     "index": 2,
+     "text": " g"
+    },
+    {
+     "do": "redo",
+     "text": " g"
+    },
+    {
+     "do": "insert",
+     "index": 2,
+     "char": "ü",
+     "text": " gü"
+    },
+    {
+     "do": "undo",
+     "text": " g"
+    },
+    {
+     "do": "insert",
+     "index": 2,
+     "char": "h",
+     "text": " gh"
+    },
+    {
+     "do": "insert",
+     "index": 3,
+     "char": "世",
+     "text": " gh世"
+    },
+    {
+     "do": "undo",
+     "text": " gh"
+    },
+    {
+     "do": "insert",
+     "index": 2,
+     "char": "a",
+     "text": " gah"
+    },
+    {
+     "do": "redo",
+     "text": " gah"
+    },
+    {
+     "do": "undo",
+     "text": " gh"
+    },
+    {
+     "do": "insert",
+     "index": 2,
+     "char": "e",
+     "text": " geh"
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": "e",
+     "text": " egeh"
+    },
+    {
+     "do": "delete",
+     "index": 2,
+     "text": " eeh"
+    },
+    {
+     "do": "insert",
+     "char": "a",
+     "text": "a eeh"
+    },
+    {
+     "do": "insert",
+     "char": "g",
+     "text": "ga eeh"
+    },
+    {
+     "do": "delete",
+     "index": 1,
+     "text": "g eeh"
+    }
+   ]
+  },
+  {
+   "name": "random session, seed 57",
+   "steps": [
+    {
+     "do": "redo",
+     "text": ""
+    },
+    {
+     "do": "insert",
+     "char": "g",
+     "text": "g"
+    },
+    {
+     "do": "delete",
+     "text": ""
+    },
+    {
+     "do": "insert",
+     "char": "b",
+     "text": "b"
+    },
+    {
+     "do": "delete",
+     "text": ""
+    },
+    {
+     "do": "insert",
+     "char": "c",
+     "text": "c"
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": "d",
+     "text": "cd"
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": "ü",
+     "text": "cüd"
+    },
+    {
+     "do": "undo",
+     "text": "cd"
+    },
+    {
+     "do": "delete",
+     "text": "d"
+    },
+    {
+     "do": "delete",
+     "text": ""
+    },
+    {
+     "do": "undo",
+     "text": "d"
+    },
+    {
+     "do": "undo",
+     "text": "cd"
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": "é",
+     "text": "céd"
+    },
+    {
+     "do": "insert",
+     "index": 3,
+     "char": "é",
+     "text": "cédé"
+    },
+    {
+     "do": "redo",
+     "text": "cédé"
+    },
+    {
+     "do": "delete",
+     "index": 1,
+     "text": "cdé"
+    },
+    {
+     "do": "undo",
+     "text": "cédé"
+    },
+    {
+     "do": "beginGroup",
+     "text": "cédé"
+    },
+    {
+     "do": "insert",
+     "char": "世",
+     "text": "世cédé"
+    },
+    {
+     "do": "delete",
+     "text": "cédé"
+    },
+    {
+     "do": "redo",
+     "text": "cédé"
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": "é",
+     "text": "céédé"
+    },
+    {
+     "do": "delete",
+     "index": 4,
+     "text": "cééd"
+    },
+    {
+     "do": "endGroup",
+     "text": "cééd"
+    },
+    {
+     "do": "redo",
+     "text": "cééd"
+    },
+    {
+     "do": "beginGroup",
+     "text": "cééd"
+    },
+    {
+     "do": "undo",
+     "text": "cédé"
+    },
+    {
+     "do": "insert",
+     "char": "d",
+     "text": "dcédé"
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": "世",
+     "text": "d世cédé"
+    },
+    {
+     "do": "delete",
+     "text": "世cédé"
+    },
+    {
+     "do": "insert",
+     "char": "f",
+     "text": "f世cédé"
+    },
+    {
+     "do": "redo",
+     "text": "f世cédé"
+    },
+    {
+     "do": "delete",
+     "index": 5,
+     "text": "f世céd"
+    },
+    {
+     "do": "undo",
+     "text": "cédé"
+    },
+    {
+     "do": "redo",
+     "text": "f世céd"
+    },
+    {
+     "do": "delete",
+     "text": "世céd"
+    },
+    {
+     "do": "insert",
+     "char": "g",
+     "text": "g世céd"
+    },
+    {
+     "do": "undo",
+     "text": "cédé"
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": "ü",
+     "text": "cüédé"
+    },
+    {
+     "do": "endGroup",
+     "text": "cüédé"
+    }
+   ]
+  },
+  {
+   "name": "random session, seed 58",
+   "steps": [
+    {
+     "do": "undo",
+     "text": ""
+    },
+    {
+     "do": "undo",
+     "text": ""
+    },
+    {
+     "do": "beginGroup",
+     "text": ""
+    },
+    {
+     "do": "endGroup",
+     "text": ""
+    },
+    {
+     "do": "beginGroup",
+     "text": ""
+    },
+    {
+     "do": "redo",
+     "text": ""
+    },
+    {
+     "do": "insert",
+     "char": "b",
+     "text": "b"
+    },
+    {
+     "do": "delete",
+     "text": ""
+    },
+    {
+     "do": "undo",
+     "text": ""
+    },
+    {
+     "do": "redo",
+     "text": ""
+    },
+    {
+     "do": "insert",
+     "char": "d",
+     "text": "d"
+    },
+    {
+     "do": "redo",
+     "text": "d"
+    },
+    {
+     "do": "insert",
+     "char": "ü",
+     "text": "üd"
+    },
+    {
+     "do": "insert",
+     "char": "ü",
+     "text": "üüd"
+    },
+    {
+     "do": "insert",
+     "char": "b",
+     "text": "büüd"
+    },
+    {
+     "do": "redo",
+     "text": "büüd"
+    },
+    {
+     "do": "redo",
+     "text": "büüd"
+    },
+    {
+     "do": "undo",
+     "text": ""
+    },
+    {
+     "do": "insert",
+     "char": "h",
+     "text": "h"
+    },
+    {
+     "do": "redo",
+     "text": "h"
+    },
+    {
+     "do": "delete",
+     "text": ""
+    },
+    {
+     "do": "redo",
+     "text": ""
+    },
+    {
+     "do": "insert",
+     "char": "a",
+     "text": "a"
+    },
+    {
+     "do": "undo",
+     "text": ""
+    },
+    {
+     "do": "undo",
+     "text": ""
+    },
+    {
+     "do": "redo",
+     "text": "a"
+    },
+    {
+     "do": "redo",
+     "text": "a"
+    },
+    {
+     "do": "redo",
+     "text": "a"
+    },
+    {
+     "do": "endGroup",
+     "text": "a"
+    },
+    {
+     "do": "beginGroup",
+     "text": "a"
+    },
+    {
+     "do": "insert",
+     "char": "e",
+     "text": "ea"
+    },
+    {
+     "do": "delete",
+     "index": 1,
+     "text": "e"
+    },
+    {
+     "do": "delete",
+     "text": ""
+    },
+    {
+     "do": "insert",
+     "char": "b",
+     "text": "b"
+    },
+    {
+     "do": "delete",
+     "text": ""
+    },
+    {
+     "do": "redo",
+     "text": ""
+    },
+    {
+     "do": "endGroup",
+     "text": ""
+    }
+   ]
+  },
+  {
+   "name": "random session, seed 59",
+   "steps": [
+    {
+     "do": "beginGroup",
+     "text": ""
+    },
+    {
+     "do": "redo",
+     "text": ""
+    },
+    {
+     "do": "undo",
+     "text": ""
+    },
+    {
+     "do": "insert",
+     "char": "d",
+     "text": "d"
+    },
+    {
+     "do": "endGroup",
+     "text": "d"
+    },
+    {
+     "do": "beginGroup",
+     "text": "d"
+    },
+    {
+     "do": "insert",
+     "char": "é",
+     "text": "éd"
+    },
+    {
+     "do": "undo",
+     "text": "d"
+    },
+    {
+     "do": "delete",
+     "text": ""
+    },
+    {
+     "do": "insert",
+     "char": "h",
+     "text": "h"
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": "a",
+     "text": "ha"
+    },
+    {
+     "do": "undo",
+     "text": "d"
+    },
+    {
+     "do": "endGroup",
+     "text": "d"
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": "c",
+     "text": "dc"
+    },
+    {
+     "do": "redo",
+     "text": "dc"
+    },
+    {
+     "do": "insert",
+     "char": "é",
+     "text": "édc"
+    },
+    {
+     "do": "delete",
+     "index": 1,
+     "text": "éc"
+    },
+    {
+     "do": "delete",
+     "text": "c"
+    },
+    {
+     "do": "undo",
+     "text": "éc"
+    },
+    {
+     "do": "redo",
+     "text": "c"
+    },
+    {
+     "do": "delete",
+     "text": ""
+    },
+    {
+     "do": "redo",
+     "text": ""
+    },
+    {
+     "do": "insert",
+     "char": "ü",
+     "text": "ü"
+    },
+    {
+     "do": "delete",
+     "text": ""
+    },
+    {
+     "do": "redo",
+     "text": ""
+    },
+    {
+     "do": "redo",
+     "text": ""
+    },
+    {
+     "do": "insert",
+     "char": "世",
+     "text": "世"
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": "e",
+     "text": "世e"
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": "世",
+     "text": "世世e"
+    },
+    {
+     "do": "undo",
+     "text": "世e"
+    },
+    {
+     "do": "undo",
+     "text": "世"
+    },
+    {
+     "do": "undo",
+     "text": ""
+    },
+    {
+     "do": "undo",
+     "text": "ü"
+    },
+    {
+     "do": "delete",
+     "text": ""
+    },
+    {
+     "do": "insert",
+     "char": "d",
+     "text": "d"
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": "f",
+     "text": "df"
+    },
+    {
+     "do": "redo",
+     "text": "df"
+    },
+    {
+     "do": "delete",
+     "text": "f"
+    },
+    {
+     "do": "insert",
+     "char": "g",
+     "text": "gf"
+    }
+   ]
+  },
+  {
+   "name": "random session, seed 60",
+   "steps": [
+    {
+     "do": "insert",
+     "char": "b",
+     "text": "b"
+    },
+    {
+     "do": "undo",
+     "text": ""
+    },
+    {
+     "do": "insert",
+     "char": "ü",
+     "text": "ü"
+    },
+    {
+     "do": "redo",
+     "text": "ü"
+    },
+    {
+     "do": "undo",
+     "text": ""
+    },
+    {
+     "do": "insert",
+     "char": "g",
+     "text": "g"
+    },
+    {
+     "do": "redo",
+     "text": "g"
+    },
+    {
+     "do": "insert",
+     "char": "g",
+     "text": "gg"
+    },
+    {
+     "do": "insert",
+     "index": 2,
+     "char": "世",
+     "text": "gg世"
+    },
+    {
+     "do": "redo",
+     "text": "gg世"
+    },
+    {
+     "do": "delete",
+     "index": 2,
+     "text": "gg"
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": " ",
+     "text": "g g"
+    },
+    {
+     "do": "undo",
+     "text": "gg"
+    },
+    {
+     "do": "insert",
+     "index": 2,
+     "char": " ",
+     "text": "gg "
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": "a",
+     "text": "gag "
+    },
+    {
+     "do": "insert",
+     "index": 2,
+     "char": "h",
+     "text": "gahg "
+    },
+    {
+     "do": "beginGroup",
+     "text": "gahg "
+    },
+    {
+     "do": "redo",
+     "text": "gahg "
+    },
+    {
+     "do": "insert",
+     "index": 5,
+     "char": "f",
+     "text": "gahg f"
+    },
+    {
+     "do": "delete",
+     "index": 3,
+     "text": "gah f"
+    },
+    {
+     "do": "endGroup",
+     "text": "gah f"
+    },
+    {
+     "do": "undo",
+     "text": "gahg "
+    },
+    {
+     "do": "beginGroup",
+     "text": "gahg "
+    },
+    {
+     "do": "redo",
+     "text": "gah f"
+    },
+    {
+     "do": "endGroup",
+     "text": "gah f"
+    },
+    {
+     "do": "delete",
+     "index": 2,
+     "text": "ga f"
+    },
+    {
+     "do": "insert",
+     "index": 1,
+     "char": "h",
+     "text": "gha f"
+    },
+    {
+     "do": "insert",
+     "index": 4,
+     "char": "a",
+     "text": "gha af"
+    },
+    {
+     "do": "insert",
+     "index": 4,
+     "char": "f",
+     "text": "gha faf"
+    },
+    {
+     "do": "delete",
+     "index": 1,
+     "text": "ga faf"
+    },
+    {
+     "do": "undo",
+     "text": "gha faf"
+    },
+    {
+     "do": "delete",
+     "index": 2,
+     "text": "gh faf"
+    },
+    {
+     "do": "undo",
+     "text": "gha faf"
+    },
+    {
+     "do": "redo",
+     "text": "gh faf"
+    },
+    {
+     "do": "redo",
+     "text": "gh faf"
+    },
+    {
+     "do": "insert",
+     "index": 3,
+     "char": " ",
+     "text": "gh  faf"
+    },
+    {
+     "do": "delete",
+     "index": 2,
+     "text": "gh faf"
+    },
+    {
+     "do": "insert",
+     "index": 2,
+     "char": "a",
+     "text": "gha faf"
+    },
+    {
+     "do": "undo",
+     "text": "gh faf"
+    },
+    {
+     "do": "undo",
+     "text": "gh  faf"
+    }
+   ]
+  }
+ ]
+}
