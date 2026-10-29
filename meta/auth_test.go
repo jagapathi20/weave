@@ -25,7 +25,12 @@ func TestMigration0002UpgradesExistingData(t *testing.T) {
 		t.Fatal(err)
 	}
 	old := mustUser(t, s, "old@example.com")
-	mustDoc(t, s, "old-doc", old.ID)
+	// Raw SQL on purpose: CreateDocument now selects columns (link_access) that
+	// do not exist at this schema version, and a fixture for LEGACY data must
+	// not depend on code written for the new schema.
+	if _, err := s.pool.Exec(ctx, `INSERT INTO documents (id, owner_id, title) VALUES ('old-doc', $1::uuid, 'legacy')`, old.ID); err != nil {
+		t.Fatal(err)
+	}
 
 	if err := s.migrate(ctx, migs); err != nil {
 		t.Fatalf("upgrade: %v", err)
@@ -37,8 +42,12 @@ func TestMigration0002UpgradesExistingData(t *testing.T) {
 	if rec.User.ID != old.ID || rec.PasswordHash != "" || rec.IsGuest {
 		t.Fatalf("pre-auth user after upgrade = %+v, want same id, no password, not a guest", rec)
 	}
-	if _, err := s.GetDocument(ctx, "old-doc"); err != nil {
+	doc, err := s.GetDocument(ctx, "old-doc")
+	if err != nil {
 		t.Fatalf("existing documents must be untouched: %v", err)
+	}
+	if doc.LinkAccess != AccessNone || doc.Title != "legacy" {
+		t.Fatalf("legacy document after upgrade = %+v, want link_access none (migration 0003 must default to private)", doc)
 	}
 }
 

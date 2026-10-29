@@ -539,7 +539,7 @@ func TestAllowedOrigins(t *testing.T) {
 
 // ---- auth + ownership -------------------------------------------------------
 
-func startOwnedAuth(t *testing.T, kv ownership.KV, id string, a Authenticator) (*HubManager, string) {
+func startOwnedAuth(t *testing.T, kv ownership.KV, id string, a Authenticator, opts ...ServerOption) (*HubManager, string) {
 	t.Helper()
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -549,7 +549,7 @@ func startOwnedAuth(t *testing.T, kv ownership.KV, id string, a Authenticator) (
 	reg := ownership.New(kv, ownership.Info{ID: id, URL: u}, fastOwn)
 	mgr := NewHubManager(100, WithOwnership(reg))
 	mux := http.NewServeMux()
-	mux.HandleFunc("/ws", NewServer(mgr, WithAuth(a)).ServeWS)
+	mux.HandleFunc("/ws", NewServer(mgr, append([]ServerOption{WithAuth(a)}, opts...)...).ServeWS)
 	ts := httptest.NewUnstartedServer(mux)
 	ts.Listener.Close()
 	ts.Listener = ln
