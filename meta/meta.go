@@ -112,6 +112,7 @@ type Document struct {
 	OwnerID        string
 	Title          string
 	Settings       map[string]any
+	LinkAccess     Access // what any signed-in user may do via the link: none, read or write
 	CreatedAt      time.Time
 	UpdatedAt      time.Time
 	ContentSavedAt *time.Time // nil until the first successful flush
@@ -137,8 +138,47 @@ const (
 	AccessOwner Access = "owner"
 )
 
-func (a Access) CanRead() bool  { return a != AccessNone }
+func (a Access) CanRead() bool  { return a == AccessRead || a == AccessWrite || a == AccessOwner }
 func (a Access) CanWrite() bool { return a == AccessWrite || a == AccessOwner }
+
+// rank orders the levels: none < read < write < owner. An unknown value ranks
+// as none, so garbage can never grant access.
+func (a Access) rank() int {
+	switch a {
+	case AccessRead:
+		return 1
+	case AccessWrite:
+		return 2
+	case AccessOwner:
+		return 3
+	}
+	return 0
+}
+
+// MaxAccess returns the more powerful of two accesses. A user's effective
+// access is the best of what they hold as owner, collaborator, or via the link.
+func MaxAccess(a, b Access) Access {
+	if b.rank() > a.rank() {
+		return b
+	}
+	if a.rank() == 0 {
+		return AccessNone
+	}
+	return a
+}
+
+// validLink reports whether a is allowed as a document's link_access.
+func (a Access) validLink() bool { return a == AccessNone || a == AccessRead || a == AccessWrite }
+
+// CollaboratorDetail is a collaborator joined with their account, for the
+// owner's sharing screen.
+type CollaboratorDetail struct {
+	UserID      string
+	Email       string
+	DisplayName string
+	Level       Level
+	AddedAt     time.Time
+}
 
 type Collaborator struct {
 	UserID      string

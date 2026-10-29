@@ -77,27 +77,58 @@ func (s *Store) ListCollaborators(ctx context.Context, docID string) ([]Collabor
 }
 
 // AccessFor is THE authorization question: what may this user do with this
-// document? (Phase 4h will call it.) One query decides owner / write / read /
-// none. ErrNotFound means the document itself is unknown.
+// document? One query decides, taking the BEST of three sources: owner,
+// explicit collaborator level, and the document's link_access (which applies
+// to every signed-in user). ErrNotFound means the document itself is unknown.
+//
+// "Best of" matters: a collaborator with read access on a document whose link
+// grants write gets write. The link can only ever ADD power, never reduce it.
 func (s *Store) AccessFor(ctx context.Context, docID, userID string) (Access, error) {
-	var level *string // NULL when the user is neither owner nor collaborator
+	var level *string // NULL when the user is not a collaborator
 	var isOwner bool
+	var link string
 	err := s.pool.QueryRow(ctx, `
-		SELECT d.owner_id = $2::uuid, c.level
+		SELECT d.owner_id = $2::uuid, c.level, d.link_access
 		  FROM documents d
 		  LEFT JOIN document_collaborators c ON c.document_id = d.id AND c.user_id = $2::uuid
-		 WHERE d.id = $1`, docID, userID).Scan(&isOwner, &level)
+		 WHERE d.id = $1`, docID, userID).Scan(&isOwner, &level, &link)
 	if err != nil {
 		return AccessNone, mapErr("access for", err)
 	}
-	switch {
-	case isOwner:
+	if isOwner {
 		return AccessOwner, nil
-	case level != nil:
-		return Access(*level), nil
-	default:
-		return AccessNone, nil
 	}
+	best := Access(link)
+	if level != nil {
+		best = MaxAccess(best, Access(*level))
+	}
+	return MaxAccess(AccessNone, best), nil
+}
+
+// ListCollaboratorDetails returns the collaborators with their account
+// details, oldest first. Only the owner's sharing screen should show these.
+func (s *Store) ListCollaboratorDetails(ctx context.Context, docID string) ([]CollaboratorDetail, error) {
+	rows, err := s.pool.Query(ctx, `
+		SELECT u.id::text, u.email, u.display_name, c.level, c.added_at
+		  FROM document_collaborators c JOIN users u ON u.id = c.user_id
+		 WHERE c.document_id = $1
+		 ORDER BY c.added_at, u.id`, docID)
+	if err != nil {
+		return nil, mapErr("list collaborator details", err)
+	}
+	defer rows.Close()
+
+	var out []CollaboratorDetail
+	for rows.Next() {
+		var d CollaboratorDetail
+		var level string
+		if err := rows.Scan(&d.UserID, &d.Email, &d.DisplayName, &level, &d.AddedAt); err != nil {
+			return nil, mapErr("list collaborator details", err)
+		}
+		d.Level = Level(level)
+		out = append(out, d)
+	}
+	return out, mapErr("list collaborator details", rows.Err())
 }
 
 // ListAccessible returns every document the user owns or collaborates on,
@@ -105,10 +136,10 @@ func (s *Store) AccessFor(ctx context.Context, docID, userID string) (Access, er
 func (s *Store) ListAccessible(ctx context.Context, userID string) ([]AccessibleDocument, error) {
 	rows, err := s.pool.Query(ctx, `
 		SELECT `+documentColumns+`, access FROM (
-			SELECT d.id, d.owner_id, d.title, d.settings, d.created_at, d.updated_at, d.content_saved_at, 'owner' AS access
+			SELECT d.id, d.owner_id, d.title, d.settings, d.link_access, d.created_at, d.updated_at, d.content_saved_at, 'owner' AS access
 			  FROM documents d WHERE d.owner_id = $1::uuid
 			UNION ALL
-			SELECT d.id, d.owner_id, d.title, d.settings, d.created_at, d.updated_at, d.content_saved_at, c.level
+			SELECT d.id, d.owner_id, d.title, d.settings, d.link_access, d.created_at, d.updated_at, d.content_saved_at, c.level
 			  FROM documents d JOIN document_collaborators c ON c.document_id = d.id
 			 WHERE c.user_id = $1::uuid
 		) t
@@ -122,9 +153,11 @@ func (s *Store) ListAccessible(ctx context.Context, userID string) ([]Accessible
 	for rows.Next() {
 		var ad AccessibleDocument
 		var access string
-		if err := rows.Scan(&ad.ID, &ad.OwnerID, &ad.Title, &ad.Settings, &ad.CreatedAt, &ad.UpdatedAt, &ad.ContentSavedAt, &access); err != nil {
+		var link string
+		if err := rows.Scan(&ad.ID, &ad.OwnerID, &ad.Title, &ad.Settings, &link, &ad.CreatedAt, &ad.UpdatedAt, &ad.ContentSavedAt, &access); err != nil {
 			return nil, mapErr("list accessible", err)
 		}
+		ad.LinkAccess = Access(link)
 		ad.Access = Access(access)
 		out = append(out, ad)
 	}

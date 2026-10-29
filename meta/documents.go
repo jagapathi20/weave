@@ -2,15 +2,19 @@ package meta
 
 import (
 	"context"
+	"fmt"
 	"strings"
 )
 
-const documentColumns = "id, owner_id::text, title, settings, created_at, updated_at, content_saved_at"
+const documentColumns = "id, owner_id::text, title, settings, link_access, created_at, updated_at, content_saved_at"
 
 type rowScanner interface{ Scan(dest ...any) error }
 
 func scanDocument(r rowScanner, d *Document) error {
-	return r.Scan(&d.ID, &d.OwnerID, &d.Title, &d.Settings, &d.CreatedAt, &d.UpdatedAt, &d.ContentSavedAt)
+	var link string
+	err := r.Scan(&d.ID, &d.OwnerID, &d.Title, &d.Settings, &link, &d.CreatedAt, &d.UpdatedAt, &d.ContentSavedAt)
+	d.LinkAccess = Access(link)
+	return err
 }
 
 // CreateDocument registers a document id with its owner.
@@ -79,4 +83,23 @@ func (s *Store) UpdateSettings(ctx context.Context, id string, patch map[string]
 func (s *Store) TouchContentSaved(ctx context.Context, id string) error {
 	_, err := s.pool.Exec(ctx, `UPDATE documents SET content_saved_at = now() WHERE id = $1`, id)
 	return mapErr("touch content saved", err)
+}
+
+// SetLinkAccess sets what any signed-in user may do with the document by
+// knowing its id: AccessNone, AccessRead or AccessWrite.
+//
+//	ErrInvalid:  any other value (in particular AccessOwner, which a link can never grant)
+//	ErrNotFound: no such document
+func (s *Store) SetLinkAccess(ctx context.Context, id string, a Access) error {
+	if !a.validLink() {
+		return fmt.Errorf("meta: set link access: %w: %q", ErrInvalid, a)
+	}
+	tag, err := s.pool.Exec(ctx, `UPDATE documents SET link_access = $2, updated_at = now() WHERE id = $1`, id, string(a))
+	if err != nil {
+		return mapErr("set link access", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return mapErr("set link access", errNoRows)
+	}
+	return nil
 }
