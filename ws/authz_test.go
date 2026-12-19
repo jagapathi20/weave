@@ -446,12 +446,33 @@ func TestBurstOfEventsCoalescesIntoFewQueries(t *testing.T) {
 	e.az.set("doc", "alice", meta.AccessWrite)
 	alice := e.dial(t, "doc", "alice")
 	base := e.az.callCount()
+
+	// What coalescing guarantees: events that arrive while a re-check is in
+	// flight collapse into ONE pending signal (perms.Watch has a buffer of 1).
+	// It does not bound queries for events spread out in time: with an instant
+	// database, readPump can drain the signal between any two events. So hold
+	// the first query "in the database", send the burst, then release it.
+	entered, release := make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	e.az.mu.Lock()
+	e.az.hook = func() { once.Do(func() { close(entered); <-release }) }
+	e.az.mu.Unlock()
+
+	e.notify("doc", "alice")
+	select {
+	case <-entered:
+	case <-time.After(3 * time.Second):
+		t.Fatal("the first event did not trigger a re-check")
+	}
 	for i := 0; i < 500; i++ {
 		e.notify("doc", "alice")
 	}
-	time.Sleep(300 * time.Millisecond)
-	if got := e.az.callCount() - base; got > 20 {
-		t.Fatalf("%d queries for a burst of 500 events: events are not coalescing", got)
+	close(release)
+	// Give a wrongly uncoalesced implementation time to issue extra queries.
+	// (This wait can only hide a failure, never cause one.)
+	time.Sleep(200 * time.Millisecond)
+	if got := e.az.callCount() - base; got != 2 {
+		t.Fatalf("%d queries for 1 event + a burst of 500 during it, want 2 (the in-flight one and one coalesced re-check)", got)
 	}
 	probeAlive(t, alice)
 }
