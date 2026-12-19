@@ -328,6 +328,12 @@ func (f *flaky) Subscribe(ctx context.Context) (<-chan Event, error) {
 	return f.MemoryNotifier.Subscribe(ctx)
 }
 
+func (f *flaky) attemptCount() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.attempts
+}
+
 func TestServeRetriesAndResyncsAfterFailures(t *testing.T) {
 	n := &flaky{MemoryNotifier: NewMemoryNotifier(), failures: 2}
 	r := NewRouter()
@@ -348,8 +354,21 @@ func TestServeRetriesAndResyncsAfterFailures(t *testing.T) {
 	if !waitFire(t, w, 3*time.Second) {
 		t.Fatal("no resync after the subscription failed and recovered")
 	}
-	// And real events flow once it is up.
+	// And real events flow once it is up. Wait for the third (successful)
+	// subscription attempt first: Serve dispatches a resync after EACH failure,
+	// before the next attempt, so the second failure's resync may still be
+	// pending on w.C. Counting it as "an event arrived" made this test flaky.
 	deadline := time.Now().Add(3 * time.Second)
+	for n.attemptCount() < 3 {
+		if time.Now().After(deadline) {
+			t.Fatalf("only %d subscription attempts", n.attemptCount())
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	select {
+	case <-w.C: // the second failure's resync: not an event
+	default:
+	}
 	got := false
 	for time.Now().Before(deadline) && !got {
 		n.Notify(ctx, Event{DocID: "doc", UserID: "alice"})
