@@ -425,9 +425,15 @@ func TestServeResubscribesWhenTheChannelCloses(t *testing.T) {
 	if !waitFire(t, w, 2*time.Second) {
 		t.Fatal("no resync after the subscription channel closed")
 	}
-	n.mu.Lock()
-	defer n.mu.Unlock()
-	if n.subs < 2 {
-		t.Fatalf("subscribed %d times, want a second attempt", n.subs)
+	// Serve dispatches the resync BEFORE it subscribes again, so the second
+	// attempt may not have happened yet at this point: wait for it rather
+	// than checking once (checking once made this test flaky).
+	subs := func() int { n.mu.Lock(); defer n.mu.Unlock(); return n.subs }
+	deadline := time.Now().Add(2 * time.Second)
+	for subs() < 2 {
+		if time.Now().After(deadline) {
+			t.Fatalf("subscribed %d times, want a second attempt", subs())
+		}
+		time.Sleep(5 * time.Millisecond)
 	}
 }
