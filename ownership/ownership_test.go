@@ -267,3 +267,53 @@ func TestCloseReleasesEveryLease(t *testing.T) {
 	mustAcquire(t, b, "d1")
 	mustAcquire(t, b, "d2")
 }
+
+// gatedKV holds the FIRST SetNX call until gate is closed, so a test can keep
+// one Acquire "inside Redis" while another starts.
+type gatedKV struct {
+	*MemoryKV
+	once    sync.Once
+	entered chan struct{}
+	gate    chan struct{}
+}
+
+func (g *gatedKV) SetNX(ctx context.Context, key, val string, ttl time.Duration) (bool, error) {
+	first := false
+	g.once.Do(func() { first = true })
+	if first {
+		close(g.entered)
+		<-g.gate
+	}
+	return g.MemoryKV.SetNX(ctx, key, val, ttl)
+}
+
+// Deterministic version of the race TestExactlyOneWinnerUnderContention hits
+// only sometimes: while one goroutine of an instance is acquiring a document,
+// a second goroutine of the SAME instance must get ErrAlreadyHeld, not a
+// second Lease (which it used to get by "re-adopting" its own key).
+func TestConcurrentAcquireOnOneInstanceYieldsOneLease(t *testing.T) {
+	kv := &gatedKV{MemoryKV: NewMemoryKV(), entered: make(chan struct{}), gate: make(chan struct{})}
+	r := newReg(t, kv, "A")
+
+	type result struct {
+		l   *Lease
+		err error
+	}
+	first := make(chan result, 1)
+	go func() {
+		l, _, err := r.Acquire(context.Background(), "doc")
+		first <- result{l, err}
+	}()
+	<-kv.entered // the first Acquire is now inside SetNX
+
+	l2, owner2, err2 := r.Acquire(context.Background(), "doc")
+	close(kv.gate)
+	got := <-first
+
+	if got.err != nil || got.l == nil {
+		t.Fatalf("first Acquire: lease=%v err=%v", got.l, got.err)
+	}
+	if !errors.Is(err2, ErrAlreadyHeld) {
+		t.Fatalf("second Acquire on the same instance: lease=%v owner=%v err=%v, want ErrAlreadyHeld", l2, owner2, err2)
+	}
+}

@@ -30,7 +30,8 @@ import (
 var (
 	// ErrUnavailable: the registry (Redis) could not be reached, so ownership cannot be verified.
 	ErrUnavailable = errors.New("ownership: registry unavailable")
-	// ErrAlreadyHeld: this instance already holds a live lease for that document.
+	// ErrAlreadyHeld: this instance already holds a live lease for that
+	// document, or another goroutine of this instance is acquiring it now.
 	ErrAlreadyHeld = errors.New("ownership: lease already held by this instance")
 )
 
@@ -85,8 +86,9 @@ type Registry struct {
 	selfVal string // exact string stored in the key; compared byte for byte
 	opts    Options
 
-	mu     sync.Mutex
-	leases map[string]*Lease // by key
+	mu        sync.Mutex
+	leases    map[string]*Lease   // by key
+	acquiring map[string]struct{} // keys an Acquire call is working on right now
 
 	stopHB   chan struct{}
 	hbDone   chan struct{}
@@ -97,13 +99,14 @@ type Registry struct {
 func New(kv KV, self Info, opts Options) *Registry {
 	val, _ := json.Marshal(self)
 	r := &Registry{
-		kv:      kv,
-		self:    self,
-		selfVal: string(val),
-		opts:    opts.withDefaults(),
-		leases:  make(map[string]*Lease),
-		stopHB:  make(chan struct{}),
-		hbDone:  make(chan struct{}),
+		kv:        kv,
+		self:      self,
+		selfVal:   string(val),
+		opts:      opts.withDefaults(),
+		leases:    make(map[string]*Lease),
+		acquiring: make(map[string]struct{}),
+		stopHB:    make(chan struct{}),
+		hbDone:    make(chan struct{}),
 	}
 	go r.heartbeat()
 	return r
@@ -145,12 +148,25 @@ func (l *Lease) lastRenewed() time.Time {
 func (r *Registry) Acquire(ctx context.Context, docID string) (*Lease, *Info, error) {
 	key := KeyFor(docID)
 
+	// Check AND reserve under one lock. Checking alone (then unlocking and
+	// talking to the KV) was check-then-act: two goroutines of this instance
+	// could both pass the check, one win SetNX, and the other see its own
+	// value in the key, "re-adopt" it, and create a second Lease for the same
+	// document. The reservation makes the second one get ErrAlreadyHeld.
 	r.mu.Lock()
 	_, held := r.leases[key]
-	r.mu.Unlock()
-	if held {
+	_, busy := r.acquiring[key]
+	if held || busy {
+		r.mu.Unlock()
 		return nil, nil, ErrAlreadyHeld
 	}
+	r.acquiring[key] = struct{}{}
+	r.mu.Unlock()
+	defer func() {
+		r.mu.Lock()
+		delete(r.acquiring, key)
+		r.mu.Unlock()
+	}()
 
 	for attempt := 0; attempt < 3; attempt++ {
 		started := time.Now()
