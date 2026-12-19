@@ -11,7 +11,7 @@ import (
 // wire is what actually travels through Redis: the payload plus the id of
 // the instance that published it, so receivers can drop their own echoes
 type wire struct {
-	Origin string `json:"o"`
+	Origin  string          `json:"o"`
 	Payload json.RawMessage `json:"p"`
 }
 
@@ -22,7 +22,7 @@ type wire struct {
 // why Subscribe waits for the server's confirmation (see Bus.Subscribe), and
 // why a dropped connection can lose messages(documented limitation).
 type RedisBus struct {
-	rdb *redis.Client
+	rdb        *redis.Client
 	instanceID string
 }
 
@@ -54,13 +54,13 @@ func (b *RedisBus) Subscribe(ctx context.Context, docID string) (Subscription, e
 	out := make(chan []byte, subscriptionBuffer)
 	go func() {
 		defer close(out)
-		for msg := range ps.Channel(redis.WithChannelSize(subscriptionBuffer)){
+		for msg := range ps.Channel(redis.WithChannelSize(subscriptionBuffer)) {
 			var w wire
 			if err := json.Unmarshal([]byte(msg.Payload), &w); err != nil {
 				log.Printf("bus: dropping malformed message on %s: %v", msg.Channel, err)
 				continue
 			}
-			if w.Origin == b.instanceID{
+			if w.Origin == b.instanceID {
 				continue // our own publish echoed back by redis
 			}
 			out <- w.Payload
@@ -70,9 +70,9 @@ func (b *RedisBus) Subscribe(ctx context.Context, docID string) (Subscription, e
 }
 
 type redisSub struct {
-	ps *redis.PubSub
+	ps  *redis.PubSub
 	out chan []byte
 }
 
 func (s *redisSub) C() <-chan []byte { return s.out }
-func (s *redisSub) Close() error      { return s.ps.Close() }
+func (s *redisSub) Close() error     { return s.ps.Close() }

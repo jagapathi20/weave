@@ -37,4 +37,4 @@ type Subscription interface {
 
 // ChannelName is the pub/sub channel for a document: one channel per
 // document, so an instance only receives traffic for rooms it serves
-func ChannelName(docID string) string { return "doc:" + docID}
+func ChannelName(docID string) string { return "doc:" + docID }

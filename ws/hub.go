@@ -99,13 +99,13 @@ type Hub struct {
 	flushes       atomic.Uint64 // successful flushes
 	failedFlushes atomic.Uint64
 
-	quit     chan struct{} // closed by Stop
-	stopped  chan struct{} // closed when Run returns
+	quit    chan struct{} // closed by Stop
+	stopped chan struct{} // closed when Run returns
 
 	// closing lists the clients teardown closed. Written only by the hub
 	// goroutine BEFORE it closes stopped, so Stop may read it once stopped is
 	// closed (closing a channel happens-before a receive that sees it closed).
-	closing []*Client
+	closing  []*Client
 	stopOnce sync.Once
 
 	// Clients that have registered but have not yet received their snapshot
