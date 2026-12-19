@@ -10,6 +10,7 @@ import (
 	"os/signal"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -34,13 +35,31 @@ const (
 	defaultOwnerTTL      = 10 * time.Second
 	defaultOwnerRenew    = 3 * time.Second
 	defaultIdleTimeout   = 60 * time.Second
+
+	// defaultShutdownDrain must exceed the time the load balancer needs to
+	// notice a failing health check. HAProxy in deploy/ checks every 1s and
+	// marks a server down after 2 failures, so about 2-3s; 5s leaves margin.
+	defaultShutdownDrain = 5 * time.Second
+	// shutdownTimeout bounds the flush-and-close phase after the drain. The
+	// platform's grace period (time between SIGTERM and SIGKILL) must exceed
+	// SHUTDOWN_DRAIN + shutdownTimeout, or documents can be killed mid-flush.
+	shutdownTimeout = 20 * time.Second
 )
 
 func main() {
-	// Cancelled on Ctrl-C or SIGTERM (what hosting platforms send before a
-	// restart or deploy). We then flush every document before exiting.
+	// Two contexts, because "a stop was requested" and "background work must
+	// end" happen at different times:
+	//   ctx    is cancelled on Ctrl-C or SIGTERM (what hosting platforms send
+	//          before a restart or deploy). It aborts slow STARTUP steps.
+	//   runCtx is cancelled only at the very end of shutdown. Workers that
+	//          serve open connections (the permission router, token cleanup)
+	//          use it, so a revocation still reaches a connection that stays
+	//          open during the drain.
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	runCtx, stopWorkers := context.WithCancel(context.Background())
+	defer stopWorkers()
+	drainFor := envDurationAllowZero("SHUTDOWN_DRAIN", defaultShutdownDrain)
 
 	var opts []ws.ManagerOption
 	var rdb *redis.Client
@@ -156,7 +175,7 @@ func main() {
 			notifier = perms.NewRedisNotifier(rdb)
 		}
 		router := perms.NewRouter()
-		go router.Serve(ctx, notifier, log.Printf)
+		go router.Serve(runCtx, notifier, log.Printf)
 
 		serverOpts = append(serverOpts, ws.WithAuth(svc), ws.WithAllowedOrigins(origins), ws.WithAuthorizer(metaStore, router))
 		mux.Handle("/auth/", auth.NewHandler(svc, auth.HTTPConfig{
@@ -167,7 +186,7 @@ func main() {
 		mux.Handle("/docs", api)
 		mux.Handle("/docs/", api)
 		log.Printf("authorization enabled: documents must be created through POST /docs (ids are server-generated)")
-		go svc.RunCleanup(ctx, time.Hour) // stops when ctx is cancelled (SIGTERM)
+		go svc.RunCleanup(runCtx, time.Hour) // stops at the end of shutdown
 		if len(origins) == 0 {
 			log.Printf("CORS_ORIGINS not set: browsers on OTHER origins cannot call /auth/* (set it to your frontend's origin)")
 		}
@@ -178,6 +197,11 @@ func main() {
 
 	server := ws.NewServer(hubs, serverOpts...)
 	mux.HandleFunc("/ws", server.ServeWS)
+
+	// Load-balancer health check. Shallow on purpose (see health.go): it says
+	// "send me new connections", not "Redis and Postgres are up".
+	var draining atomic.Bool
+	mux.HandleFunc("GET /healthz", healthHandler(&draining))
 
 	port := os.Getenv("PORT")
 	if port == "" {
@@ -193,9 +217,22 @@ func main() {
 	}()
 
 	<-ctx.Done()
-	log.Printf("shutting down: flushing documents")
+	stop() // from here on we watch for signals ourselves (see waitForDrain)
 
-	sctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	// 1. Drain: fail the health check so the balancer stops sending NEW
+	//    connections here, and stop taking on new documents. Open documents
+	//    keep working: their clients are not disturbed yet.
+	draining.Store(true)
+	hubs.Drain()
+	log.Printf("draining for %v: /healthz now answers 503 (press Ctrl-C again to skip the wait)", drainFor)
+	waitForDrain(drainFor)
+
+	// 2. Stop: close the listener, then flush every document and close its
+	//    clients with 1001 so they reconnect to another instance. Hubs release
+	//    their ownership leases only AFTER their final flush, so the instance
+	//    that takes a document over loads the latest snapshot.
+	log.Printf("shutting down: flushing documents")
+	sctx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
 	defer cancel()
 	srv.Shutdown(sctx) // stop accepting new connections (open WebSockets are not tracked by it)
 	if err := hubs.Shutdown(sctx); err != nil {
@@ -205,12 +242,32 @@ func main() {
 	if owners != nil {
 		owners.Close(sctx)
 	}
+	// 3. Background workers last: until the hubs stopped, they were still
+	//    serving open connections.
+	stopWorkers()
 	// Close the database pool only AFTER the hubs have stopped: their final
 	// flushes still call the after-save hook, which needs it.
 	if metaStore != nil {
 		metaStore.Close()
 	}
 	log.Printf("bye")
+}
+
+// waitForDrain waits d, or less if a second Ctrl-C/SIGTERM arrives. A second
+// signal SKIPS THE WAIT; it does not kill the process, because the flush that
+// follows is what keeps the documents' last edits. (Use SIGKILL to really kill.)
+func waitForDrain(d time.Duration) {
+	if d <= 0 {
+		return
+	}
+	again := make(chan os.Signal, 1)
+	signal.Notify(again, os.Interrupt, syscall.SIGTERM)
+	defer signal.Stop(again)
+	select {
+	case <-time.After(d):
+	case <-again:
+		log.Printf("second signal: skipping the rest of the drain")
+	}
 }
 
 // newAuthService builds the auth service from the environment. A bad value is
@@ -316,6 +373,15 @@ func newSnapshotStore(rdb *redis.Client) *store.Store {
 }
 
 func flushInterval() time.Duration { return envDuration("FLUSH_INTERVAL", defaultFlushInterval) }
+
+// envDurationAllowZero is envDuration that also accepts "0" (for example
+// SHUTDOWN_DRAIN=0 in local development, where no load balancer is watching).
+func envDurationAllowZero(name string, def time.Duration) time.Duration {
+	if v := os.Getenv(name); v == "0" || v == "0s" {
+		return 0
+	}
+	return envDuration(name, def)
+}
 
 // envDuration reads a positive duration such as "10s" from the environment.
 func envDuration(name string, def time.Duration) time.Duration {

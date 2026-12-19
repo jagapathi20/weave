@@ -20,6 +20,12 @@ var (
 	ErrTooManyDocuments = errors.New("ws: too many open documents")
 	ErrShuttingDown     = errors.New("ws: server is shutting down")
 
+	// ErrDraining: the instance is about to stop, so it does not take on
+	// documents it is not already serving. (Clients may still join documents
+	// it IS serving: it owns them until shutdown, so sending their clients
+	// elsewhere would only bounce them back here through a redirect.)
+	ErrDraining = errors.New("ws: instance is draining, not opening new documents")
+
 	// ErrOwnershipUnavailable: the registry could not be reached, so we cannot
 	// tell whether another instance owns the document. We refuse rather than
 	// risk two instances serving one document ("fail closed").
@@ -70,6 +76,7 @@ type HubManager struct {
 	saver      SnapshotSaver // nil => nothing is ever written
 	flushEvery time.Duration
 	closed     bool // set by Shutdown: no new hubs
+	draining   bool // set by Drain: no new hubs, existing hubs keep accepting clients
 
 	owners      *ownership.Registry // nil => this instance serves any document it is asked for
 	idleTimeout time.Duration       // retire idle documents after this long (needs persistence)
@@ -154,7 +161,7 @@ func NewHubManager(maxDocs int, opts ...ManagerOption) *HubManager {
 // silently split the room.)
 //
 // Errors worth branching on: *NotOwnerError (another instance owns it),
-// ErrOwnershipUnavailable, ErrTooManyDocuments, ErrShuttingDown.
+// ErrOwnershipUnavailable, ErrTooManyDocuments, ErrShuttingDown, ErrDraining.
 func (m *HubManager) Get(docID string) (*Hub, error) {
 	if !ValidDocID(docID) {
 		return nil, ErrInvalidDocID
@@ -173,6 +180,10 @@ func (m *HubManager) Get(docID string) (*Hub, error) {
 		m.mu.Unlock()
 		<-p.done
 		return p.hub, p.err
+	}
+	if m.draining {
+		m.mu.Unlock()
+		return nil, ErrDraining
 	}
 	if len(m.hubs)+len(m.pending) >= m.maxDocs {
 		m.mu.Unlock()
@@ -285,6 +296,16 @@ func (m *HubManager) Len() int {
 // Shutdown stops accepting new documents, then asks every hub to write its
 // unsaved edits and stop, waiting until all have finished or ctx ends. Hubs
 // are stopped in parallel so total time is the slowest flush, not the sum.
+// Drain is the first step of a graceful stop: from now on Get refuses
+// documents this instance is not already serving (ErrDraining), while open
+// documents keep working and keep accepting new clients. It is idempotent and
+// does not wait for anything; Shutdown is what closes the open documents.
+func (m *HubManager) Drain() {
+	m.mu.Lock()
+	m.draining = true
+	m.mu.Unlock()
+}
+
 func (m *HubManager) Shutdown(ctx context.Context) error {
 	m.mu.Lock()
 	m.closed = true

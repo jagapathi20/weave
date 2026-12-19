@@ -38,6 +38,13 @@ const (
 	MsgReauthOK MsgType = "reauth_ok"
 )
 
+// CloseReconnect (1001, "Going Away" in RFC 6455) closes every client of a hub
+// that stops serving its document: the instance is shutting down, or it lost
+// the document's ownership lease. Clients should reconnect after a short random
+// delay (so a whole room does not reconnect in the same millisecond); the load
+// balancer and the ownership registry send them to the right instance.
+const CloseReconnect = 1001
+
 // CloseRedirect is the WebSocket close code that accompanies MsgRedirect.
 // Codes 4000-4999 are reserved for applications.
 const CloseRedirect = 4307

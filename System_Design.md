@@ -94,7 +94,9 @@ One question is asked everywhere: `meta.Store.AccessFor(user, doc)` returns the 
 
 ## 9. Load balancing and deployment
 
-The app needs each document's clients on its owning instance. Measured with real HAProxy: least-connections alone sends the redirected retry to a random instance; cookie stickiness fixes redirects but costs a redirect on first contact; **hashing the `doc` query parameter with consistent hashing, with the redirect cookie as an override,** makes the right instance the normal case and survives instances being added or removed. `/healthz` is deliberately shallow (process up, not "dependencies up") and returns 503 while draining, so a deploy stops new traffic before connections are closed. Clients back off when repeatedly redirected. The proxy tunnel timeout must exceed the WebSocket idle period. All numbers: `STAGE-13-load-balancer.md`.
+The app needs each document's clients on its owning instance. Measured with real HAProxy: least-connections alone sends the redirected retry to a random instance; cookie stickiness fixes redirects but costs a redirect on first contact; **hashing the `doc` query parameter with consistent hashing, with the redirect cookie as an override,** makes the right instance the normal case and survives instances being added or removed. `/healthz` is deliberately shallow (process up, not "dependencies up"): a check that probed Redis or Postgres would take every instance out of rotation during a dependency outage. The proxy tunnel timeout must exceed the WebSocket idle period.
+
+**Graceful shutdown (drain).** On SIGTERM: (1) `/healthz` answers 503 and the instance stops opening documents it does not already serve (they get 503), while open documents keep working and keep accepting clients, because this instance still owns them; (2) after `SHUTDOWN_DRAIN` (default 5s, longer than HAProxy's 1s x 2 failed checks), the listener closes and every hub flushes, closes its clients with **1001** ("reconnect", not an empty close frame that browsers report as 1005), and only then releases its lease, so the next owner loads the final snapshot; (3) background workers (permission router, token cleanup) stop last, so revocations still reach connections during the drain. `Hub.Stop` waits until the close frames are written: without that the process exited first and clients saw 1006. A second signal skips the rest of the drain but still flushes. The platform's grace period must exceed `SHUTDOWN_DRAIN` + 20s.
 
 ## 10. Observability
 
@@ -133,7 +135,7 @@ The app needs each document's clients on its owning instance. Measured with real
 |---|---|
 | Authentication design and token handling | `STAGE-11-authentication.md` |
 | Authorization, link sharing, live revocation | `STAGE-12-authorization.md` |
-| Load balancer choice and measurements, drain | `STAGE-13-load-balancer.md` |
+| Load balancer choice and measurements, drain | Section 9; `deploy/haproxy/`; `shutdown_e2e_test.go` |
 | Observability, trace ids, metrics, alerts, mutation results | `STAGE-14-observability.md` |
 
 ---

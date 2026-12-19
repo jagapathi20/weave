@@ -12,7 +12,7 @@ A real-time collaborative text-editing backend written in Go. Several people edi
 - **Durable documents.** Snapshots go to object storage (Cloudflare R2) with a Redis cache; a crash loses at most one flush interval. Idle documents are saved and evicted from memory.
 - **Accounts and security.** argon2id password hashing, short-lived JWT access tokens with key rotation, rotating refresh tokens with theft (reuse) detection, single-use WebSocket tickets so no token appears in a URL, login rate limiting, CORS allowlist.
 - **Per-document authorization.** Owner / read / write collaborators plus link sharing (`none | read | write`). Revoking access closes the person's open WebSocket on every instance within moments.
-- **Load-balancer ready.** Three HAProxy configurations (recommended: route by document with consistent hashing) and `cmd/lbcheck`, a tool that checks a balancer routes redirected clients correctly. *(In progress: `/healthz` with graceful drain.)*
+- **Load-balancer ready.** Three HAProxy configurations (recommended: route by document with consistent hashing) and `cmd/lbcheck`, a tool that checks a balancer routes redirected clients correctly. `/healthz` with graceful drain on SIGTERM.
 - **Observability.** *(Planned, not yet in the code: structured logs, a per-message trace id that follows an operation across instances, Prometheus metrics with bounded label cardinality, and alert rules.)*
 
 ## Architecture in one picture
@@ -54,8 +54,9 @@ Details, trade-offs and failure modes: [System_Design.md](System_Design.md).
 | `GET/PATCH/DELETE /docs/{id}` | Inspect, change title/link sharing, delete |
 | `PUT /docs/{id}/collaborators`, `DELETE /docs/{id}/collaborators/{user}` | Share and unshare |
 | `GET /ws?doc={id}&ticket={ticket}` | The editing WebSocket |
+| `GET /healthz` | Load-balancer health (503 while draining) |
 
-WebSocket messages: `insert`, `delete`, `reauth` (client to server); `sync`, `insert_ack`, `delete_ack`, `access`, `reauth_ok`, `redirect`, `error` (server to client). Server-initiated close codes: `4307` redirect to the owning instance, `4401` token expired, `4403` identity mismatch, `4404` access revoked or document deleted.
+WebSocket messages: `insert`, `delete`, `reauth` (client to server); `sync`, `insert_ack`, `delete_ack`, `access`, `reauth_ok`, `redirect`, `error` (server to client). Server-initiated close codes: `1001` reconnect (instance stopping or document moved; reconnect after a short random delay), `4307` redirect to the owning instance, `4401` token expired, `4403` identity mismatch, `4404` access revoked or document deleted.
 
 ## Running it
 
@@ -85,6 +86,7 @@ Optional configuration:
 | `ACCESS_TTL`, `REFRESH_TTL`, `GUEST_TTL` | Token lifetimes |
 | `TRUST_PROXY_HOPS` | How many proxies to trust for client IP (rate limiting) |
 | `FLUSH_INTERVAL`, `IDLE_TIMEOUT`, `OWNER_TTL`, `OWNER_RENEW` | Persistence and lease timing |
+| `SHUTDOWN_DRAIN` | How long `/healthz` reports 503 before shutdown (default 5s, `0` to skip) |
 
 ## Tests
 

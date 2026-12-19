@@ -217,7 +217,7 @@ func (s *Server) ServeWS(w http.ResponseWriter, r *http.Request) {
 	case errors.Is(err, ErrTooManyDocuments):
 		http.Error(w, "server is at document capacity", http.StatusServiceUnavailable)
 		return
-	case errors.Is(err, ErrShuttingDown), errors.Is(err, ErrOwnershipUnavailable):
+	case errors.Is(err, ErrShuttingDown), errors.Is(err, ErrDraining), errors.Is(err, ErrOwnershipUnavailable):
 		log.Printf("ws: refusing doc %q: %v", docID, err)
 		http.Error(w, "temporarily unavailable, retry shortly", http.StatusServiceUnavailable)
 		return

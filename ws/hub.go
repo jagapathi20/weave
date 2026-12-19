@@ -101,6 +101,11 @@ type Hub struct {
 
 	quit     chan struct{} // closed by Stop
 	stopped  chan struct{} // closed when Run returns
+
+	// closing lists the clients teardown closed. Written only by the hub
+	// goroutine BEFORE it closes stopped, so Stop may read it once stopped is
+	// closed (closing a channel happens-before a receive that sees it closed).
+	closing []*Client
 	stopOnce sync.Once
 
 	// Clients that have registered but have not yet received their snapshot
@@ -212,13 +217,17 @@ func (h *Hub) teardown(flush bool) {
 		log.Printf("hub[%s]: abandoning the document without flushing", h.id)
 	}
 
+	// 1001, not an empty close frame: browsers report an empty one as 1005
+	// ("no status"), which a client cannot tell apart from an error.
 	for c := range h.clients {
 		delete(h.clients, c)
-		c.closeSend()
+		c.closeWith(CloseReconnect, "reconnect")
+		h.closing = append(h.closing, c)
 	}
 	for c := range h.joining {
 		delete(h.joining, c)
-		c.closeSend()
+		c.closeWith(CloseReconnect, "reconnect")
+		h.closing = append(h.closing, c)
 	}
 	if h.sub != nil {
 		h.sub.Close()
@@ -640,14 +649,29 @@ func (h *Hub) finalFlush() {
 
 // Stop asks the hub to flush and exit, and waits until it has (or ctx ends).
 // Intended for process shutdown: after Stop the hub no longer serves clients.
+//
+// Stop returns only after every client's close frame has been WRITTEN (or
+// its writePump gave up, bounded by writeWait). Without that wait, a process
+// that exits right after Stop cuts the sockets before the frames leave, and
+// clients see 1006 "abnormal closure" instead of 1001 "reconnect".
 func (h *Hub) Stop(ctx context.Context) error {
 	h.stopOnce.Do(func() { close(h.quit) })
 	select {
 	case <-h.stopped:
-		return nil
 	case <-ctx.Done():
 		return ctx.Err()
 	}
+	for _, c := range h.closing {
+		if c.writeDone == nil { // connection-less clients in hub tests
+			continue
+		}
+		select {
+		case <-c.writeDone:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	return nil
 }
 
 // beginJoin starts the asynchronous snapshot for c. Hub goroutine only.
