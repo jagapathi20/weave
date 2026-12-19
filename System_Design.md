@@ -1,3 +1,147 @@
+# Weave: System Design
+
+This document describes the system as it stands after Phase 4 (persistence, multi-instance, authentication, authorization, load balancing, observability). The reasoning notes from the first two phases, written as the design was discovered, are kept verbatim in the [appendix](#appendix-early-design-notes-phases-1-2). The per-stage documents (`STAGE-xx-*.md`) hold the measurements and every deviation from the original plan.
+
+## 1. Goals and non-goals
+
+**Goals.** Many users edit one document concurrently with convergence guaranteed; edits appear in other browsers in real time; the service scales past one process; documents survive restarts; access is controlled per document and can be revoked live; the system can be operated and debugged by someone who did not write it.
+
+**Non-goals (deliberately out of scope).** Rich text, cursors/presence, offline editing with long-lived divergent replicas, end-to-end encryption, multi-region deployment.
+
+## 2. Components
+
+```
+                      ┌─────────────────────────── instance A ───────────────────────────┐
+ browser ─┐           │ HTTP: /auth /docs /healthz /metrics                              │
+          ├─ LB ─────▶│ WS:   /ws  ─▶ Client(readPump, writePump) ─▶ Hub (1 per doc)    │
+ browser ─┘  (hash    │                                  │   owns *crdt.Document         │
+              by doc) │                                  ▼                               │
+                      │          bus.Bus ◀── Redis pub/sub ──▶ other instances          │
+                      └──────────────┬──────────────┬──────────────┬─────────────────────┘
+                                     │              │              │
+                                  Redis          Postgres          R2
+                          (bus, leases, tickets,  (users, docs,   (document
+                           rate limits, perms)    sharing, tokens) snapshots)
+```
+
+| Package | Responsibility |
+|---|---|
+| `crdt` | The data structure. No I/O, no goroutines. |
+| `ws` | Hub (one goroutine per document), client pumps, protocol, replication, flush/idle/eviction, authorization enforcement, instrumentation |
+| `bus` | Publish/subscribe interface with memory and Redis implementations |
+| `ownership` | One lease per document across instances |
+| `store` | Snapshot storage (R2, Redis cache, codec) |
+| `meta` | Postgres: users, documents, collaborators, refresh tokens; embedded migrations |
+| `auth` | Passwords, JWT, refresh rotation, tickets, rate limits, HTTP API |
+| `perms` | Permission-change events and the in-process router that delivers them |
+| `docs` | Document management HTTP API |
+| `obs` | Trace ids and metrics |
+
+Rule of thumb that shaped the layout: packages that decide things (`crdt`, `meta`, `auth`) do not know about WebSockets, and `ws` asks them questions through small interfaces, which is why `ws` is testable with fakes.
+
+## 3. The CRDT
+
+An RGA (Replicated Growable Array) over characters. Every character has a unique id `(site, counter)` and records the id of the character it was inserted after. Integration of a remote insert uses a total order on ids to place it among concurrent siblings, so every replica reaches the same sequence regardless of arrival order. Deletes mark a tombstone rather than removing the element, because a concurrent insert may still name the deleted character as its anchor.
+
+Representation: consecutive characters from one site are stored as a **run** (a string plus a base id), with deletions as a per-run **bitmap**. Typing a word is one run, not one element per letter. A mid-run insert splits the run. Lookup of an id is a binary search over a site's runs. `Freeze()` produces a consistent read-only view in O(runs) so a snapshot can be encoded off the hub goroutine.
+
+The simple per-character implementation is kept in the tests as an **oracle**: randomized differential tests apply the same operations to both and require identical output.
+
+Assumption: an op is applied only after the op it depends on (causal delivery). The hub gives this per instance (section 4); the cross-instance case is section 6.
+
+## 4. Concurrency model: the hub
+
+One goroutine per open document (the **hub**) exclusively owns its `*crdt.Document` and its client set. Nothing else touches them, so there is no mutex on the hot path, and the order in which the hub applies ops is by construction the order in which it broadcasts them (the property a lock cannot give, see appendix).
+
+Per connection, two goroutines: a **readPump** that parses frames and sends requests to the hub, and a **writePump** that drains a bounded outbound channel to the socket. The hub never writes to a socket. It does a non-blocking send into each client's channel; if that channel is full the client is **dropped** (closed, to reconnect and re-sync) instead of stalling everyone.
+
+Other hub-side design points:
+
+- **Joining.** A new client's snapshot is encoded from a frozen view off the hub goroutine, so a large document does not pause editing. Ops that arrive meanwhile are buffered per joiner and delivered after the snapshot, preserving order.
+- **Registry** (`HubManager`) is the one place a mutex is used: it is a shared lookup table with no natural owner. Concurrent first requests for one document share a single creation, so two hubs can never exist for one document.
+- **Flush and eviction.** A hub with unsaved edits writes a snapshot every flush interval; a hub with no clients for the idle timeout saves, releases its lease and exits.
+- **Backpressure on the way in** is natural: senders block on the hub's unbuffered channel, which is also what the queue-depth metric counts.
+
+## 5. Persistence
+
+Document **content** (a large blob overwritten constantly) lives in R2 behind a Redis cache. Document **metadata** (owner, title, sharing, timestamps) lives in Postgres, which is good at small relational rows and bad at rewriting big blobs. The snapshot format is run-length encoded (v2) and still reads v1. A crash can lose at most the edits since the last flush; that interval is the durability knob.
+
+## 6. Multiple instances
+
+- **Replication.** Each hub publishes its applied ops to a per-document channel on the bus and applies those it receives from other instances (without re-publishing, which would loop). Publishing is queued off the hub goroutine so Redis latency cannot stall editing.
+- **Ownership.** A Redis lease ensures one instance is the document's owner (the one that flushes it). A client that reaches a non-owner is told, with close code `4307` and a `weave_instance` cookie, where to go. Leases are renewed and a lost lease stops the hub rather than risking two writers to storage. If the registry cannot be reached the server **fails closed** (refuses) rather than risk two owners.
+- **Delivery guarantee: at-most-once.** Redis pub/sub can drop a message. A dropped op can leave another instance missing a dependency (`remote_apply_failed`) and the instances diverge until the document is reloaded. This is the largest known correctness gap. It is **counted, logged (rate-limited) and alertable** (`weave_replication_failures_total`) but not repaired. The repair would be a per-document resync (re-fetch the owner's snapshot) triggered by that signal.
+
+## 7. Authentication
+
+- **Passwords:** argon2id, memory 19 MiB, 2 passes, concurrency bounded by a semaphore so a burst of logins cannot exhaust memory.
+- **Access tokens:** short-lived HS256 JWTs; the algorithm is pinned (no `alg` confusion); `kid` plus `JWT_SECRET_PREVIOUS` allow key rotation without logging everyone out.
+- **Refresh tokens:** opaque random strings stored only as SHA-256 hashes, grouped in a *family*. Each use rotates the token. Presenting an already-rotated token after a 5 s grace window (which covers a client that lost the response) is treated as theft and revokes the family. Inside the grace window the caller gets `409 refresh_race` instead.
+- **WebSockets:** browsers cannot set headers on a WebSocket, and a token in the URL ends up in logs. So the client first calls `POST /auth/ws-ticket` and connects with a **single-use, short-lived ticket** (atomic Redis `GETDEL`), never the token itself.
+- **Long-lived sockets:** the server enforces token expiry on open connections; the client sends `reauth` with a fresh token, otherwise the server closes with `4401`. A token for a different user closes with `4403`.
+- **Abuse limits:** login attempts are limited on three keys (email+IP, IP, email). If Redis is down the limiter fails open (availability over lockout) and says so in the logs. `TRUST_PROXY_HOPS` controls which forwarded address counts as the client.
+- **Guests:** optional (`ALLOW_GUEST=on`); throwaway accounts that can join documents but cannot create them.
+
+## 8. Authorization
+
+One question is asked everywhere: `meta.Store.AccessFor(user, doc)` returns the best of *owner*, *collaborator level* and the document's *link_access* (`none|read|write`) in a single query. Both the HTTP API and the WebSocket layer use it, so the two cannot disagree.
+
+- A document the caller cannot read answers **404**, not 403, so ids cannot be probed; 403 only when the caller has some access but not enough.
+- Read-only members' edits are rejected by the server (a modified client cannot write).
+- **Live revocation.** Changes publish a permission event on Redis. Each instance has one `PSUBSCRIBE perms:*` and an in-process router to the affected connections, which re-check and close with `4404` if access is gone. Events are **triggers, not verdicts**: the connection always re-asks the database. Subscription happens *before* the first read (watch-before-read) so a change between "check" and "subscribe" cannot be missed, and a resync event follows a re-subscribe. Every `reauth` re-checks as a backstop for a lost event.
+- If the database cannot answer, edits **pause** for that connection instead of disconnecting everyone.
+- Document ids are generated by the server (96 random bits), so a client cannot squat a name or reopen a deleted document's old snapshot.
+
+## 9. Load balancing and deployment
+
+The app needs each document's clients on its owning instance. Measured with real HAProxy: least-connections alone sends the redirected retry to a random instance; cookie stickiness fixes redirects but costs a redirect on first contact; **hashing the `doc` query parameter with consistent hashing, with the redirect cookie as an override,** makes the right instance the normal case and survives instances being added or removed. `/healthz` is deliberately shallow (process up, not "dependencies up") and returns 503 while draining, so a deploy stops new traffic before connections are closed. Clients back off when repeatedly redirected. The proxy tunnel timeout must exceed the WebSocket idle period. All numbers: `STAGE-13-load-balancer.md`.
+
+## 10. Observability
+
+- **Logs** tell the story of one event; **metrics** tell the shape of many.
+- `log/slog`, text or JSON, every line tagged with the instance. A **trace id** (random UUID) is created for each client message, returned inside the error reply, logged by the hub and carried to other instances by byte-splicing into the bus copy; clients never see it.
+- Metrics (Prometheus): hub queue depth (senders *blocked* on the unbuffered channel, since `len(ch)` is always 0), queue wait and processing histograms, drops by reason (and by live document), message and connection outcomes, forced closes, permission re-checks, snapshot flushes, auth events, replication failures, open documents.
+- **Cardinality discipline:** every label comes from a fixed set; the only per-document series exists for live hubs and is deleted when the hub retires. Series are created at 0 so the first occurrence of an event is visible to `increase()`.
+- **Failure logging is rate-limited** (one line per second per cause, with a suppressed count) because an incident that logs 25,000 lines in seconds becomes a second incident.
+- `/metrics` is served behind a bearer token and/or on an internal listener. Alert rules separate "one slow client" from "overloaded hub" by comparing drops with queue wait.
+
+## 11. Failure modes
+
+| Failure | Behaviour |
+|---|---|
+| Slow client | Dropped when its outbound buffer fills; reconnects and re-syncs. Counted, with the document and client named in the log. |
+| Redis down | Cross-instance replication and new leases stop; ticket redemption fails (new connections refused with 503-style errors); login limiter fails open. Existing single-instance editing continues. |
+| Postgres down | Authorization cannot be answered: open connections pause edits rather than drop; new access checks fail closed. |
+| R2 down | Flushes fail and are counted; edits stay in memory and are retried; a crash in that window loses the unsaved edits. |
+| Instance crash | Unflushed edits since the last snapshot are lost; the lease expires; another instance becomes owner on next access. |
+| Lost pub/sub message | Instances may diverge (section 6). Counted and alerted; not repaired. |
+| Stolen refresh token | Detected on reuse; the whole family is revoked. |
+
+## 12. Known limitations
+
+1. At-most-once replication with no automatic repair (section 6).
+2. Tombstones are never collected, so a heavily edited document only grows.
+3. A document lives on one instance's memory while it is open; its size is bounded by that instance.
+4. Alert thresholds and queue sizes are reasoned starting points, not tuned against production traffic.
+5. Rate limiting and ticket redemption depend on Redis; limiter failure favours availability.
+6. Tested with Go 1.22–1.24 in the sandbox; some older timing-sensitive tests fail under `-race` on a slow 2-CPU machine (reported in `STAGE-14`).
+7. Not exercised on the real deployment: Upstash pub/sub pattern subscriptions, Render's single public port with the metrics token, a hosted Prometheus.
+
+## 13. Decision index (where to read more)
+
+| Decision | Document |
+|---|---|
+| Authentication design and token handling | `STAGE-11-authentication.md` |
+| Authorization, link sharing, live revocation | `STAGE-12-authorization.md` |
+| Load balancer choice and measurements, drain | `STAGE-13-load-balancer.md` |
+| Observability, trace ids, metrics, alerts, mutation results | `STAGE-14-observability.md` |
+
+---
+
+# Appendix: early design notes (Phases 1-2)
+
+These are the original notes, unedited. They record how the hub design was reached. Some details (for example the "O(n) indexOf" limitation) describe the first implementation and have since been superseded by the sections above.
+
 ## The Less total order is the entire mechanism
 Every replica, applying every op, uses the exact same deterministic rule (integrate) to decide where a character goes. There's no negotiation between replicas, no "last write wins" arbitration server — just pure math that happens to agree everywhere it's computed. That's what "conflict-free" actually means: not "conflicts don't happen," but "there's a provably unique right answer regardless of who computes it or in what order."
 

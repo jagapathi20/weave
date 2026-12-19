@@ -1,0 +1,104 @@
+# Weave
+
+A real-time collaborative text-editing backend written in Go. Several people edit the same document at once, from different browsers and different server instances, and everyone converges to the same text without a central lock or a "last write wins" arbiter.
+
+**Live deployment:** https://weave-2.onrender.com (Render + Neon Postgres + Upstash Redis + Cloudflare R2). The free tier sleeps when idle, so the first request can take about a minute.
+
+## What it does
+
+- **Conflict-free editing.** A run-length RGA text CRDT: concurrent inserts and deletes from any number of users merge deterministically, in any arrival order.
+- **Real-time sync over WebSockets.** One goroutine owns each open document (single writer, no locks on the hot path); slow clients are dropped instead of stalling the document.
+- **Horizontal scaling.** Several server instances share documents through a Redis pub/sub bus. Each document has exactly one owning instance (a Redis lease); a client that lands on the wrong instance is redirected to the right one.
+- **Durable documents.** Snapshots go to object storage (Cloudflare R2) with a Redis cache; a crash loses at most one flush interval. Idle documents are saved and evicted from memory.
+- **Accounts and security.** argon2id password hashing, short-lived JWT access tokens with key rotation, rotating refresh tokens with theft (reuse) detection, single-use WebSocket tickets so no token appears in a URL, login rate limiting, CORS allowlist.
+- **Per-document authorization.** Owner / read / write collaborators plus link sharing (`none | read | write`). Revoking access closes the person's open WebSocket on every instance within moments.
+- **Load-balancer ready.** Three HAProxy configurations (recommended: route by document with consistent hashing) and `cmd/lbcheck`, a tool that checks a balancer routes redirected clients correctly. *(In progress: `/healthz` with graceful drain.)*
+- **Observability.** *(Planned, not yet in the code: structured logs, a per-message trace id that follows an operation across instances, Prometheus metrics with bounded label cardinality, and alert rules.)*
+
+## Architecture in one picture
+
+```
+ browser ──HTTPS──▶ load balancer ──▶ instance A ──┐
+ browser ──WSS────▶ (hash by doc)  ──▶ instance B ──┼── Redis: pub/sub bus, ownership leases,
+                                                    │          WebSocket tickets, rate limits
+                                                    ├── Postgres: users, documents, sharing, refresh tokens
+                                                    └── R2: document snapshots
+```
+
+Details, trade-offs and failure modes: [System_Design.md](System_Design.md).
+
+## Repository layout
+
+| Path | Purpose |
+|---|---|
+| `crdt/` | The text CRDT (runs, tombstone bitmaps, snapshots, frozen views) |
+| `ws/` | Hubs, client pumps, WebSocket protocol, auth/authorization hooks, replication, instrumentation |
+| `auth/` | Passwords, JWT, refresh rotation, tickets, rate limiting, `/auth/*` HTTP API |
+| `perms/` | Permission-change events over Redis, delivered to open connections |
+| `docs/` | `/docs` HTTP API: create, list, share, collaborators, delete |
+| `meta/` | Postgres access and embedded migrations |
+| `ownership/` | Document leases (memory and Redis) |
+| `bus/` | Cross-instance pub/sub (memory and Redis) |
+| `store/` | Snapshot storage: R2, Redis cache, codec |
+| `cmd/lbcheck/` | Tool that checks a load balancer routes redirected clients correctly |
+| `deploy/` | HAProxy configs |
+
+## HTTP and WebSocket surface
+
+| Endpoint | Purpose |
+|---|---|
+| `POST /auth/register`, `/auth/login`, `/auth/guest`, `/auth/refresh`, `/auth/logout` | Accounts and sessions |
+| `POST /auth/ws-ticket` | Exchange an access token for a single-use WebSocket ticket |
+| `GET /auth/me` | Who am I |
+| `POST /docs`, `GET /docs` | Create (server-generated id) and list documents |
+| `GET/PATCH/DELETE /docs/{id}` | Inspect, change title/link sharing, delete |
+| `PUT /docs/{id}/collaborators`, `DELETE /docs/{id}/collaborators/{user}` | Share and unshare |
+| `GET /ws?doc={id}&ticket={ticket}` | The editing WebSocket |
+
+WebSocket messages: `insert`, `delete`, `reauth` (client to server); `sync`, `insert_ack`, `delete_ack`, `access`, `reauth_ok`, `redirect`, `error` (server to client). Server-initiated close codes: `4307` redirect to the owning instance, `4401` token expired, `4403` identity mismatch, `4404` access revoked or document deleted.
+
+## Running it
+
+Requires Go. Redis and Postgres are needed for multi-instance operation and accounts; R2 is optional (without it documents live only in memory and are lost on restart).
+
+```bash
+# Full setup: accounts + cross-instance sync
+export DATABASE_URL=postgres://user:pass@localhost:5432/weave
+export REDIS_URL=redis://localhost:6379
+export JWT_SECRET=$(openssl rand -hex 32)   # setting this turns authentication ON (needs DATABASE_URL)
+export PORT=8080
+go run .
+```
+
+Without `JWT_SECRET` the server runs **open**: anyone can open any document. That is for local development only; the server logs a warning.
+
+Optional configuration:
+
+| Variable | Meaning |
+|---|---|
+| `R2_ENDPOINT`, `R2_BUCKET`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY` | Snapshot storage |
+| `INSTANCE_ID`, `PUBLIC_URL` | Identity of this instance and the URL clients should use (needed for redirects behind a balancer) |
+| `OWNERSHIP=off`, `PUBSUB=off` | Disable leases / cross-instance replication (single-instance development) |
+| `ALLOW_GUEST=on` | Enable `/auth/guest` for no-signup demos |
+| `CORS_ORIGINS` | Exact allowed browser origins |
+| `JWT_SECRET_PREVIOUS` | Previous signing key, for rotation |
+| `ACCESS_TTL`, `REFRESH_TTL`, `GUEST_TTL` | Token lifetimes |
+| `TRUST_PROXY_HOPS` | How many proxies to trust for client IP (rate limiting) |
+| `FLUSH_INTERVAL`, `IDLE_TIMEOUT`, `OWNER_TTL`, `OWNER_RENEW` | Persistence and lease timing |
+
+## Tests
+
+```bash
+go vet ./...
+go test ./...                    # needs REDIS_TEST_URL and PG_TEST_URL for the integration tests
+go test -race ./...
+```
+
+The suite includes randomized and differential CRDT tests against a simple reference implementation, real Redis and Postgres integration tests, and multi-instance replication tests. 
+
+## Design notes and honest limits
+
+- Redis pub/sub is at-most-once. A lost message can make instances diverge; this is logged but not automatically repaired.
+- The CRDT keeps tombstones forever (no garbage collection), so a heavily edited document only grows.
+
+See [System_Design.md](System_Design.md) for the full list.
