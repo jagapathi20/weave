@@ -1,6 +1,7 @@
 package ws
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
@@ -8,11 +9,14 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"time"
 
 	"github.com/gorilla/websocket"
 
 	"github.com/jagapathi20/weave/auth"
+	"github.com/jagapathi20/weave/meta"
 	"github.com/jagapathi20/weave/ownership"
+	"github.com/jagapathi20/weave/perms"
 )
 
 var upgrader = websocket.Upgrader{
@@ -27,6 +31,10 @@ type Server struct {
 	hubs     *HubManager
 	auth     Authenticator // nil => no authentication (every valid doc id is open)
 	upgrader websocket.Upgrader
+
+	authz     Authorizer    // nil => authenticated users may use any document
+	router    *perms.Router // delivers "access may have changed" events to open connections
+	permRetry time.Duration // how soon to re-ask after a failed permission check
 }
 
 // ServerOption configures optional behaviour; with none, the server behaves
@@ -36,6 +44,18 @@ type ServerOption func(*Server)
 // WithAuth requires every connection to authenticate: with a single-use
 // ?ticket=, or an "Authorization: Bearer" access token (for non-browser clients).
 func WithAuth(a Authenticator) ServerOption { return func(s *Server) { s.auth = a } }
+
+// WithAuthorizer enforces per-document permissions: a user with no access gets
+// a 404 before the upgrade, a read-only user's edits are rejected, and a
+// permission change (announced through router) is applied to open connections
+// immediately. It requires WithAuth: permissions are about an identity.
+func WithAuthorizer(a Authorizer, router *perms.Router) ServerOption {
+	return func(s *Server) { s.authz, s.router = a, router }
+}
+
+// WithPermRetry sets how soon a connection re-asks the Authorizer after a
+// failed check (default 3s). Tests shorten it.
+func WithPermRetry(d time.Duration) ServerOption { return func(s *Server) { s.permRetry = d } }
 
 // WithAllowedOrigins restricts which browser origins may open a WebSocket.
 // Requests with no Origin header (non-browser clients) and same-host requests
@@ -68,6 +88,10 @@ func NewServer(hubs *HubManager, opts ...ServerOption) *Server {
 	s := &Server{hubs: hubs, upgrader: upgrader}
 	for _, o := range opts {
 		o(s)
+	}
+	if s.authz != nil && (s.auth == nil || s.router == nil) {
+		// Misconfiguration, caught at startup rather than as a nil dereference per request.
+		panic("ws: WithAuthorizer requires WithAuth and a non-nil perms.Router")
 	}
 	return s
 }
@@ -152,6 +176,38 @@ func (s *Server) ServeWS(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	// Authorize, still before any hub or lease exists. Order matters:
+	//   1. Watch FIRST, so a permission change from now on produces an event;
+	//   2. THEN read the permission, which sees every change made before step 1.
+	// Reading first and watching second would lose a change made in between.
+	var watch *perms.Watch
+	var access meta.Access
+	watchHandedOff := false
+	if s.authz != nil {
+		watch = s.router.Watch(docID, ident.UserID)
+		defer func() {
+			if !watchHandedOff { // every early return below: nobody else will stop it
+				watch.Stop()
+			}
+		}()
+		actx, cancel := context.WithTimeout(r.Context(), permCheckTimeout)
+		ac, err := s.authz.AccessFor(actx, docID, ident.UserID)
+		cancel()
+		switch {
+		case err == nil && ac.CanRead():
+			access = ac
+		case err == nil || errors.Is(err, meta.ErrNotFound):
+			// "No such document" and "not yours" get the SAME answer, so the
+			// response does not confirm that a document exists.
+			http.Error(w, "document not found", http.StatusNotFound)
+			return
+		default:
+			log.Printf("ws: authorization unavailable for doc %q: %v", docID, err)
+			http.Error(w, "temporarily unavailable, retry shortly", http.StatusServiceUnavailable)
+			return
+		}
+	}
+
 	hub, err := s.hubs.Get(docID)
 	var notOwner *NotOwnerError
 	switch {
@@ -191,6 +247,10 @@ func (s *Server) ServeWS(w http.ResponseWriter, r *http.Request) {
 	if s.auth != nil {
 		client.setAuth(s.auth, ident)
 	}
+	client.docID = docID
+	if s.authz != nil {
+		client.setAuthz(s.authz, watch, access, s.permRetry)
+	}
 	go client.writePump() // from here on, ONLY writePump writes to conn
 
 	if notOwner != nil {
@@ -213,6 +273,7 @@ func (s *Server) ServeWS(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
+	watchHandedOff = true // readPump stops the watch when the connection ends
 	go client.readPump()
 }
 

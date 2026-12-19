@@ -103,20 +103,39 @@ func (h *Handler) post(w http.ResponseWriter, r *http.Request, fn http.HandlerFu
 // No Access-Control-Allow-Credentials: we use Authorization headers and JSON
 // bodies, never cookies, so a malicious site cannot ride on the visitor's
 // cookies (there are none), which is also why these endpoints need no CSRF token.
-func (h *Handler) cors(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) cors(w http.ResponseWriter, r *http.Request) { setCORS(w, r, h.origins) }
+
+func setCORS(w http.ResponseWriter, r *http.Request, allowed map[string]bool) {
 	origin := r.Header.Get("Origin")
 	if origin == "" {
 		return
 	}
 	w.Header().Add("Vary", "Origin")
-	if !h.origins[origin] {
+	if !allowed[origin] {
 		return // no CORS headers: the browser blocks the page from reading the reply
 	}
 	hd := w.Header()
 	hd.Set("Access-Control-Allow-Origin", origin)
 	hd.Set("Access-Control-Allow-Headers", "Authorization, Content-Type")
-	hd.Set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+	hd.Set("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
 	hd.Set("Access-Control-Max-Age", "600")
+}
+
+// CORS wraps any handler with the same exact-origin policy as /auth/*, and
+// answers preflight requests itself. Used for the document API.
+func CORS(origins []string, next http.Handler) http.Handler {
+	allowed := make(map[string]bool, len(origins))
+	for _, o := range origins {
+		allowed[strings.TrimRight(strings.TrimSpace(o), "/")] = true
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		setCORS(w, r, allowed)
+		if r.Method == http.MethodOptions {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
 // ---- endpoints ---------------------------------------------------------------
