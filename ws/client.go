@@ -4,7 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"log"
+	"log/slog"
 	"sync"
 	"time"
 
@@ -31,7 +31,8 @@ const (
 // Client is one WebSocket connection, i.e. one browser tab. Exactly two
 // goroutines own its lifecycle: readPump and writePump.
 type Client struct {
-	m *obs.Metrics // never nil (noMetrics by default)
+	m   *obs.Metrics // never nil (noMetrics by default)
+	log *slog.Logger // every line carries site=<id> (and doc=<id> once known)
 
 	hub    *Hub
 	conn   *websocket.Conn
@@ -140,11 +141,11 @@ func (c *Client) mayWrite() bool {
 
 // rejectWrite answers an edit that is not allowed. The edit never reaches the
 // hub, so a read-only user cannot change the document by any message sequence.
-func (c *Client) rejectWrite() {
+func (c *Client) rejectWrite(trace string) {
 	if c.uncertain {
-		c.sendError("edits are paused: your permissions cannot be verified right now")
+		c.sendErrorTraced("edits are paused: your permissions cannot be verified right now", trace)
 	} else {
-		c.sendError("this document is read-only for you")
+		c.sendErrorTraced("this document is read-only for you", trace)
 	}
 	// Once per connection, tell the client its real level, in case its UI
 	// still believes it can edit (it learned its level before connecting).
@@ -207,7 +208,7 @@ func (c *Client) recheckAccess() recheckResult {
 		return accessRevoked
 	default:
 		c.m.AccessRechecks.WithLabelValues("error").Inc()
-		log.Printf("ws: client %s: permission re-check failed, pausing edits: %v", c.siteID, err)
+		warnLimited(c.log, "recheck_failed", "permission re-check failed; pausing edits", "err", err)
 		c.uncertain = true
 		return accessUnknown
 	}
@@ -231,6 +232,7 @@ func NewClient(hub *Hub, conn *websocket.Conn, siteID string) *Client {
 
 		writeDone: make(chan struct{}),
 		m:         noMetrics,
+		log:       slog.Default().With("site", siteID),
 	}
 }
 
@@ -348,7 +350,7 @@ func (c *Client) readPump() {
 		case f := <-frames:
 			if f.err != nil {
 				if websocket.IsUnexpectedCloseError(f.err, websocket.CloseGoingAway, websocket.CloseAbnormalClosure) {
-					log.Printf("ws: client %s read error: %v", c.siteID, f.err)
+					warnLimited(c.log, "read_error", "unexpected read error", "err", f.err)
 				}
 				return
 			}
@@ -399,43 +401,48 @@ func (c *Client) expired() {
 
 // handle processes one client message. reauthed: the connection's deadline
 // changed (readPump must re-arm its timer). closed: handle ended the connection.
+//
+// Every message gets a fresh trace id here, at the edge, before anything can
+// go wrong with it: error replies quote it and log lines carry it, and for an
+// edit it travels with the op through the hub and to other instances.
 func (c *Client) handle(raw []byte) (reauthed, closed bool) {
+	trace := newTraceID()
 	env, err := decode(raw)
 	if err != nil {
-		c.sendError(err.Error())
+		c.sendErrorTraced(err.Error(), trace)
 		return false, false
 	}
 
 	switch env.Type {
 	case MsgInsert:
 		if !c.mayWrite() {
-			c.rejectWrite()
+			c.rejectWrite(trace)
 			return false, false
 		}
 		var p InsertPayload
 		if err := json.Unmarshal(env.Payload, &p); err != nil {
-			c.sendError("bad insert payload: " + err.Error())
+			c.sendErrorTraced("bad insert payload: "+err.Error(), trace)
 			return false, false
 		}
-		c.hub.submitInsert(insertRequest{from: c, op: p.toOp()})
+		c.hub.submitInsert(insertRequest{from: c, op: p.toOp(), trace: trace})
 
 	case MsgDelete:
 		if !c.mayWrite() {
-			c.rejectWrite()
+			c.rejectWrite(trace)
 			return false, false
 		}
 		var p DeletePayload
 		if err := json.Unmarshal(env.Payload, &p); err != nil {
-			c.sendError("bad delete payload: " + err.Error())
+			c.sendErrorTraced("bad delete payload: "+err.Error(), trace)
 			return false, false
 		}
-		c.hub.submitDelete(deleteRequest{from: c, op: p.toOp()})
+		c.hub.submitDelete(deleteRequest{from: c, op: p.toOp(), trace: trace})
 
 	case MsgReauth:
 		return c.reauth(env.Payload)
 
 	default:
-		c.sendError("unknown message type: " + string(env.Type))
+		c.sendErrorTraced("unknown message type: "+string(env.Type), trace)
 	}
 	return false, false
 }
@@ -517,10 +524,14 @@ func (c *Client) writePump() {
 	}
 }
 
-func (c *Client) sendError(msg string) {
-	raw, err := encode(MsgError, ErrorPayload{Message: msg})
+func (c *Client) sendError(msg string) { c.sendErrorTraced(msg, "") }
+
+// sendErrorTraced sends an error that is about one client message, quoting
+// that message's trace id.
+func (c *Client) sendErrorTraced(msg, trace string) {
+	raw, err := encode(MsgError, ErrorPayload{Message: msg, Trace: trace})
 	if err != nil {
-		log.Printf("ws: encode error payload: %v", err)
+		c.log.Error("encode error payload", "err", err)
 		return
 	}
 	c.trySend(raw)

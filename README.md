@@ -13,7 +13,7 @@ A real-time collaborative text-editing backend written in Go. Several people edi
 - **Accounts and security.** argon2id password hashing, short-lived JWT access tokens with key rotation, rotating refresh tokens with theft (reuse) detection, single-use WebSocket tickets so no token appears in a URL, login rate limiting, CORS allowlist.
 - **Per-document authorization.** Owner / read / write collaborators plus link sharing (`none | read | write`). Revoking access closes the person's open WebSocket on every instance within moments.
 - **Load-balancer ready.** Three HAProxy configurations (recommended: route by document with consistent hashing) and `cmd/lbcheck`, a tool that checks a balancer routes redirected clients correctly. `/healthz` with graceful drain on SIGTERM.
-- **Observability.** Prometheus metrics with bounded label cardinality: hub queue depth and wait (measured from the sender's side, since the hub's channels are unbuffered), processing time, dropped clients, replication errors, flushes, connection outcomes and forced closes. *(Planned: structured logs, a per-message trace id that follows an operation across instances, and alert rules.)*
+- **Observability.** Prometheus metrics with bounded label cardinality: hub queue depth and wait (measured from the sender's side, since the hub's channels are unbuffered), processing time, dropped clients, replication errors, flushes, connection outcomes, forced closes and auth events. Structured `log/slog` logs (text or JSON) tagged with instance, document and client, with failure lines rate-limited per cause. A per-message trace id follows an edit through the hub and across instances, and is quoted in error replies. *(Planned: alert rules.)*
 
 ## Architecture in one picture
 
@@ -58,7 +58,7 @@ Details, trade-offs and failure modes: [System_Design.md](System_Design.md).
 | `GET /healthz` | Load-balancer health (503 while draining) |
 | `GET /metrics` | Prometheus metrics (only if `METRICS_TOKEN` is set; bearer token required) |
 
-WebSocket messages: `insert`, `delete`, `reauth` (client to server); `sync`, `insert_ack`, `delete_ack`, `access`, `reauth_ok`, `redirect`, `error` (server to client). Server-initiated close codes: `1001` reconnect (instance stopping or document moved; reconnect after a short random delay), `4307` redirect to the owning instance, `4401` token expired, `4403` identity mismatch, `4404` access revoked or document deleted.
+WebSocket messages: `insert`, `delete`, `reauth` (client to server); `sync`, `insert_ack`, `delete_ack`, `access`, `reauth_ok`, `redirect`, `error` (server to client; an error caused by a client message carries that message's `trace` id, which appears in the server's log lines for it). Server-initiated close codes: `1001` reconnect (instance stopping or document moved; reconnect after a short random delay), `4307` redirect to the owning instance, `4401` token expired, `4403` identity mismatch, `4404` access revoked or document deleted.
 
 ## Running it
 
@@ -91,6 +91,7 @@ Optional configuration:
 | `SHUTDOWN_DRAIN` | How long `/healthz` reports 503 before shutdown (default 5s, `0` to skip) |
 | `METRICS_TOKEN` | Serve `/metrics` on the public port, requiring `Authorization: Bearer <token>` |
 | `METRICS_ADDR` | Serve `/metrics` without a token on a separate, private listener (e.g. `127.0.0.1:9090`) |
+| `LOG_FORMAT` (`text`/`json`), `LOG_LEVEL` (`debug`/`info`/`warn`/`error`) | Logging; `debug` logs every applied op with its trace id |
 
 ## Tests
 

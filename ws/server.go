@@ -5,7 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
-	"log"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"strings"
@@ -121,7 +121,7 @@ func (s *Server) authenticate(w http.ResponseWriter, r *http.Request) (auth.Iden
 		http.Error(w, "authentication required: missing, invalid, expired or already-used credentials", http.StatusUnauthorized)
 		return auth.Identity{}, "unauthorized"
 	default: // the ticket store (Redis) is unreachable: not the caller's fault
-		log.Printf("ws: authentication unavailable: %v", err)
+		warnLimited(slog.Default(), "auth_unavailable", "authentication unavailable", "err", err)
 		http.Error(w, "temporarily unavailable, retry shortly", http.StatusServiceUnavailable)
 		return auth.Identity{}, "unavailable"
 	}
@@ -213,7 +213,7 @@ func (s *Server) ServeWS(w http.ResponseWriter, r *http.Request) {
 			return
 		default:
 			outcome = "unavailable"
-			log.Printf("ws: authorization unavailable for doc %q: %v", docID, err)
+			warnLimited(slog.Default(), "authz_unavailable", "authorization unavailable", "doc", docID, "err", err)
 			http.Error(w, "temporarily unavailable, retry shortly", http.StatusServiceUnavailable)
 			return
 		}
@@ -231,12 +231,12 @@ func (s *Server) ServeWS(w http.ResponseWriter, r *http.Request) {
 		return
 	case errors.Is(err, ErrShuttingDown), errors.Is(err, ErrDraining):
 		outcome = "draining"
-		log.Printf("ws: refusing doc %q: %v", docID, err)
+		slog.Debug("refusing document while draining", "doc", docID)
 		http.Error(w, "temporarily unavailable, retry shortly", http.StatusServiceUnavailable)
 		return
 	case errors.Is(err, ErrOwnershipUnavailable):
 		outcome = "unavailable"
-		log.Printf("ws: refusing doc %q: %v", docID, err)
+		warnLimited(slog.Default(), "ownership_unavailable", "refusing document: ownership unavailable", "doc", docID, "err", err)
 		http.Error(w, "temporarily unavailable, retry shortly", http.StatusServiceUnavailable)
 		return
 	default:
@@ -247,7 +247,7 @@ func (s *Server) ServeWS(w http.ResponseWriter, r *http.Request) {
 
 	siteID, err := newSiteID()
 	if err != nil {
-		log.Printf("ws: generate site id: %v", err)
+		slog.Error("generate site id", "err", err)
 		http.Error(w, "internal error", http.StatusInternalServerError)
 		return
 	}
@@ -259,12 +259,13 @@ func (s *Server) ServeWS(w http.ResponseWriter, r *http.Request) {
 	conn, err := s.upgrader.Upgrade(w, r, upgradeHeader)
 	if err != nil {
 		outcome = "bad_request" // the upgrader already answered (bad origin, bad handshake)
-		log.Printf("ws: upgrade failed: %v", err)
+		slog.Debug("upgrade failed", "doc", docID, "err", err)
 		return
 	}
 
 	client := NewClient(hub, conn, siteID)
 	client.m = s.hubs.metrics
+	client.log = client.log.With("doc", docID)
 	if s.auth != nil {
 		client.setAuth(s.auth, ident)
 	}
@@ -291,7 +292,7 @@ func (s *Server) ServeWS(w http.ResponseWriter, r *http.Request) {
 			client.redirect(redirectTo(notOwner.Owner))
 		default:
 			outcome = "unavailable"
-			log.Printf("ws: could not attach client to %q: %v", docID, err)
+			warnLimited(client.log, "attach_failed", "could not attach client", "err", err)
 			client.sendError("temporarily unavailable, please reconnect")
 			client.closeSend()
 		}

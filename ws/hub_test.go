@@ -3,6 +3,7 @@ package ws
 import (
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"math/rand"
 	"sync"
 	"testing"
@@ -14,7 +15,8 @@ import (
 // newTestClient builds a Client without a real WebSocket. The hub only
 // touches c.send and c.siteID, so a nil conn is fine for hub-level tests.
 func newTestClient(h *Hub, siteID string) *Client {
-	return &Client{hub: h, siteID: siteID, send: make(chan []byte, sendBufferSize)}
+	return &Client{hub: h, siteID: siteID, send: make(chan []byte, sendBufferSize),
+		m: noMetrics, log: slog.Default().With("site", siteID)}
 }
 
 func startHub(t *testing.T, doc *crdt.Document) *Hub {

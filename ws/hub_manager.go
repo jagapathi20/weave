@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"sync"
 	"time"
 
@@ -264,6 +265,7 @@ func (m *HubManager) create(docID string) (*Hub, error) {
 	}
 	h.onStop = func(h *Hub) { m.remove(docID, h) }
 	h.m = m.metrics
+	h.log = slog.Default().With("doc", docID)
 	return h, nil
 }
 

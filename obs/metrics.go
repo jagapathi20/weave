@@ -60,6 +60,10 @@ type Metrics struct {
 	Connections    *prometheus.CounterVec // {outcome}: result of each /ws request
 	ForcedCloses   *prometheus.CounterVec // {reason}: open connections the server closed
 	AccessRechecks *prometheus.CounterVec // {result}: permission re-checks of open connections
+
+	// Authentication. Label values are auth.EventNames; obs does not import
+	// auth, so the caller zeroes them with ZeroLabels.
+	AuthEvents *prometheus.CounterVec // {event}
 }
 
 // Buckets from 10µs to ~2.6s, each 4x the previous: an op normally waits
@@ -117,12 +121,16 @@ func New() *Metrics {
 			Name: "weave_access_rechecks_total",
 			Help: "Permission re-checks of open connections, by result.",
 		}, []string{"result"}),
+		AuthEvents: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "weave_auth_events_total",
+			Help: "Authentication outcomes (logins, refreshes incl. reuse detection, tickets), by event.",
+		}, []string{"event"}),
 	}
 
 	m.Registry.MustRegister(
 		m.HubBlockedSenders, m.HubQueueWait, m.HubProcessing, m.Drops, m.Ops,
 		m.ReplicationErrors, m.Flushes, m.OpenDocuments,
-		m.Connections, m.ForcedCloses, m.AccessRechecks,
+		m.Connections, m.ForcedCloses, m.AccessRechecks, m.AuthEvents,
 		collectors.NewGoCollector(),                                       // goroutines, GC pauses, heap
 		collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}), // CPU, memory, open fds
 	)
@@ -145,6 +153,10 @@ func New() *Metrics {
 	zero(m.AccessRechecks, RecheckResult)
 	return m
 }
+
+// ZeroLabels creates v's series for values at 0 (for label sets defined
+// outside this package, such as auth.EventNames).
+func ZeroLabels(v *prometheus.CounterVec, values []string) { zero(v, values) }
 
 func zero(v *prometheus.CounterVec, values []string) {
 	for _, x := range values {

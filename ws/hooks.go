@@ -2,7 +2,7 @@ package ws
 
 import (
 	"context"
-	"log"
+	"log/slog"
 
 	"github.com/jagapathi20/weave/crdt"
 )
@@ -29,7 +29,7 @@ func (s afterSaveStore) Save(ctx context.Context, docID string, ops []crdt.Inser
 		return err
 	}
 	if err := s.hook(ctx, docID); err != nil {
-		log.Printf("ws: after-save hook for %q failed (ignored): %v", docID, err)
+		warnLimited(slog.Default(), "after_save_hook", "after-save hook failed (ignored)", "doc", docID, "err", err)
 	}
 	return nil
 }

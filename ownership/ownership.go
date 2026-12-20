@@ -22,7 +22,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log"
+	"log/slog"
 	"sync"
 	"time"
 )
@@ -282,7 +282,7 @@ func (r *Registry) renewOnce() {
 		case time.Since(l.lastRenewed())+r.opts.RenewEvery > r.opts.TTL-r.opts.Margin:
 			r.markLost(l, fmt.Sprintf("could not renew before the lease would expire (%v)", err))
 		default:
-			log.Printf("ownership: renewal failed, will retry (%v)", err)
+			slog.Warn("ownership: renewal failed, will retry", "err", err)
 		}
 	}
 }
@@ -294,7 +294,7 @@ func (r *Registry) markLost(l *Lease, why string) {
 	}
 	r.mu.Unlock()
 	l.lostOnce.Do(func() {
-		log.Printf("ownership: LEASE LOST for %s: %s", l.key, why)
+		slog.Error("ownership: LEASE LOST", "key", l.key, "why", why)
 		close(l.lost)
 	})
 }

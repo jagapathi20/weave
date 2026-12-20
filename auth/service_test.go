@@ -649,3 +649,50 @@ func TestNewServiceValidation(t *testing.T) {
 		t.Fatal("a service with no signing key was created")
 	}
 }
+
+// Every event the service reports must be one of EventNames: they become
+// metric label values, and an unlisted one would be a series nobody zeroed
+// (and a sign that names are being built dynamically).
+func TestEventsAreFromTheFixedSet(t *testing.T) {
+	known := map[string]bool{}
+	for _, e := range EventNames {
+		known[e] = true
+	}
+	var got []string
+	h := newHarness(t, func(c *Config) { c.OnEvent = func(e string) { got = append(got, e) } })
+	svc, ctx := h.svc, context.Background()
+
+	tok, err := svc.Register(ctx, "events@example.com", "A", goodPW, "1.2.3.4")
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc.Login(ctx, "events@example.com", "definitely-not-it", "1.2.3.4")
+	svc.Login(ctx, "events@example.com", goodPW, "1.2.3.4")
+	id, err := svc.VerifyAccess(tok.AccessToken)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ticket, _ := svc.IssueTicket(ctx, id)
+	svc.RedeemTicket(ctx, ticket)
+	svc.RedeemTicket(ctx, ticket) // single use
+	svc.Guest(ctx, "5.6.7.8")
+	svc.Refresh(ctx, tok.RefreshToken)
+	h.clock.Advance(DefaultReuseGrace + time.Second)
+	svc.Refresh(ctx, tok.RefreshToken) // replaying an exchanged token: reuse
+	svc.Refresh(ctx, "")
+
+	want := []string{"register_ok", "login_failed", "login_ok", "ticket_issue_ok", "ticket_redeem_ok",
+		"ticket_redeem_failed", "guest_ok", "refresh_ok", "refresh_reuse", "refresh_invalid"}
+	seen := map[string]bool{}
+	for _, e := range got {
+		if !known[e] {
+			t.Errorf("event %q is not in EventNames", e)
+		}
+		seen[e] = true
+	}
+	for _, w := range want {
+		if !seen[w] {
+			t.Errorf("expected event %q, got %v", w, got)
+		}
+	}
+}

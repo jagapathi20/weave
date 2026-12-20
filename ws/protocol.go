@@ -112,8 +112,12 @@ type ReauthOKPayload struct {
 	ExpiresAt int64 `json:"expiresAt"`
 }
 
+// Trace is the id of the client message that caused the error, when there is
+// one. It is the only place a client sees a trace id: a user who reports a
+// problem can quote it, and the server's log lines for that message carry it.
 type ErrorPayload struct {
 	Message string `json:"message"`
+	Trace   string `json:"trace,omitempty"`
 }
 
 func toWireID(id crdt.ID) WireID {

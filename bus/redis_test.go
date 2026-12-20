@@ -51,7 +51,7 @@ func recvWithin(t *testing.T, s Subscription, d time.Duration) ([]byte, bool) {
 	t.Helper()
 	select {
 	case m, ok := <-s.C():
-		return m, ok
+		return m.Payload, ok
 	case <-time.After(d):
 		return nil, false
 	}
@@ -66,7 +66,7 @@ func TestRedis_DeliversToOthersNotSelf(t *testing.T) {
 	subA := mustSubscribe(t, a, doc)
 	subB := mustSubscribe(t, b, doc)
 
-	if err := a.Publish(ctx, doc, []byte(`{"hello":1}`)); err != nil {
+	if err := a.Publish(ctx, doc, Message{Payload: []byte(`{"hello":1}`)}); err != nil {
 		t.Fatal(err)
 	}
 	if m, ok := recvWithin(t, subB, 2*time.Second); !ok || string(m) != `{"hello":1}` {
@@ -77,6 +77,26 @@ func TestRedis_DeliversToOthersNotSelf(t *testing.T) {
 	}
 }
 
+// The trace id crosses Redis beside the payload, and the payload arrives
+// unchanged (local clients get exactly these bytes, without the trace).
+func TestRedis_CarriesTheTrace(t *testing.T) {
+	rdb := redisForTest(t)
+	doc := uniq("trace")
+	a, b := NewRedisBus(rdb, "A"), NewRedisBus(rdb, "B")
+	subB := mustSubscribe(t, b, doc)
+	if err := a.Publish(context.Background(), doc, Message{Payload: []byte(`{"k":"v"}`), Trace: "t-9"}); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case m := <-subB.C():
+		if m.Trace != "t-9" || string(m.Payload) != `{"k":"v"}` {
+			t.Fatalf("got %+v", m)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("nothing received")
+	}
+}
+
 func TestRedis_PerDocumentChannels(t *testing.T) {
 	rdb := redisForTest(t)
 	ctx := context.Background()
@@ -84,7 +104,7 @@ func TestRedis_PerDocumentChannels(t *testing.T) {
 	a, b := NewRedisBus(rdb, "A"), NewRedisBus(rdb, "B")
 
 	subB := mustSubscribe(t, b, docX)
-	if err := a.Publish(ctx, docY, []byte(`"other doc"`)); err != nil {
+	if err := a.Publish(ctx, docY, Message{Payload: []byte(`"other doc"`)}); err != nil {
 		t.Fatal(err)
 	}
 	if m, ok := recvWithin(t, subB, 300*time.Millisecond); ok {
@@ -101,7 +121,7 @@ func TestRedis_PreservesPublishOrder(t *testing.T) {
 
 	const n = 500
 	for i := 0; i < n; i++ {
-		if err := a.Publish(ctx, doc, []byte(fmt.Sprintf(`%d`, i))); err != nil {
+		if err := a.Publish(ctx, doc, Message{Payload: []byte(fmt.Sprintf(`%d`, i))}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -126,7 +146,7 @@ func TestRedis_SubscribeReturnsAfterConfirmation(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := a.Publish(ctx, doc, []byte(`1`)); err != nil {
+		if err := a.Publish(ctx, doc, Message{Payload: []byte(`1`)}); err != nil {
 			t.Fatal(err)
 		}
 		if _, ok := recvWithin(t, sub, 2*time.Second); !ok {
@@ -143,7 +163,7 @@ func TestRedis_NoReplayForLateSubscribers(t *testing.T) {
 	doc := uniq("late")
 	a, b := NewRedisBus(rdb, "A"), NewRedisBus(rdb, "B")
 
-	if err := a.Publish(ctx, doc, []byte(`"before"`)); err != nil {
+	if err := a.Publish(ctx, doc, Message{Payload: []byte(`"before"`)}); err != nil {
 		t.Fatal(err)
 	}
 	sub := mustSubscribe(t, b, doc)

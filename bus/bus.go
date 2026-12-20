@@ -11,6 +11,17 @@ package bus
 
 import "context"
 
+// Message is what crosses instances: the opaque payload plus transport
+// metadata. Trace is the id of the client message that produced the payload
+// (see ws: trace ids), so one edit can be followed in the logs of every
+// instance it reaches. It travels BESIDE the payload, not inside it, so the
+// payload bytes stay exactly what local clients receive (clients never see
+// trace ids) and nobody has to splice them in or strip them out.
+type Message struct {
+	Payload []byte
+	Trace   string
+}
+
 // Bus is the cross-instance transport. Two implementations exist: RedisBus
 // (production) and MemoryBroker/MemoryBus (tests, single process).
 type Bus interface {
@@ -18,7 +29,7 @@ type Bus interface {
 	// subscribed to docID. The publishing instance never receives its own
 	// message back (filtered by origin, so the hub cannot create an infinite
 	// apply-and-republish loop).
-	Publish(ctx context.Context, docID string, payload []byte) error
+	Publish(ctx context.Context, docID string, msg Message) error
 
 	// Subscribe starts receiving messages for docID. It returns only AFTER
 	// the subscription is active (the server has confirmed it), so a caller
@@ -29,9 +40,9 @@ type Bus interface {
 
 // Subscription is an active subscription to one document's channel.
 type Subscription interface {
-	// C yields payloads from other instances, in the order the broker
+	// C yields messages from other instances, in the order the broker
 	// delivered them. It is closed when the subscription ends.
-	C() <-chan []byte
+	C() <-chan Message
 	Close() error
 }
 

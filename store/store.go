@@ -3,7 +3,7 @@ package store
 import (
 	"context"
 	"fmt"
-	"log"
+	"log/slog"
 	"time"
 
 	"github.com/jagapathi20/weave/crdt"
@@ -44,7 +44,7 @@ func (s *Store) Save(ctx context.Context, docID string, ops []crdt.InsertOp, del
 	}
 	if s.cache != nil {
 		if err := s.cache.Set(ctx, cacheKey(docID), data, cacheTTL); err != nil {
-			log.Printf("store[%s]: cache update failed (ignored): %v", docID, err)
+			slog.Warn("store: cache update failed (ignored)", "doc", docID, "err", err)
 		}
 	}
 	return nil
@@ -63,13 +63,13 @@ func (s *Store) Load(ctx context.Context, docID string) ([]crdt.InsertOp, []crdt
 		data, hit, err := s.cache.Get(ctx, cacheKey(docID))
 		switch {
 		case err != nil:
-			log.Printf("store[%s]: cache read failed, using durable copy: %v", docID, err)
+			slog.Warn("store: cache read failed, using durable copy", "doc", docID, "err", err)
 		case hit:
 			ops, deleted, derr := Decode(data)
 			if derr == nil {
 				return ops, deleted, nil
 			}
-			log.Printf("store[%s]: corrupt cache entry, using durable copy: %v", docID, derr)
+			slog.Warn("store: corrupt cache entry, using durable copy", "doc", docID, "err", derr)
 		}
 	}
 
@@ -87,7 +87,7 @@ func (s *Store) Load(ctx context.Context, docID string) ([]crdt.InsertOp, []crdt
 
 	if s.cache != nil { // read-through: repopulate for the next reader
 		if err := s.cache.Set(ctx, cacheKey(docID), data, cacheTTL); err != nil {
-			log.Printf("store[%s]: cache populate failed (ignored): %v", docID, err)
+			slog.Warn("store: cache populate failed (ignored)", "doc", docID, "err", err)
 		}
 	}
 	return ops, deleted, nil

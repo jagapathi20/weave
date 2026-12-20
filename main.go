@@ -4,7 +4,8 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
-	"log"
+	"fmt"
+	"log/slog"
 	"net/http"
 	"os"
 	"os/signal"
@@ -56,6 +57,15 @@ func main() {
 	//          serve open connections (the permission router, token cleanup)
 	//          use it, so a revocation still reaches a connection that stays
 	//          open during the drain.
+	// INSTANCE_ID names this process. Random by default; set it when a load
+	// balancer must recognise instances by name (the redirect cookie carries
+	// this value). Decided first, so every log line can carry it.
+	instanceID := os.Getenv("INSTANCE_ID")
+	if instanceID == "" {
+		instanceID = newInstanceID()
+	}
+	setupLogging(instanceID)
+
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	runCtx, stopWorkers := context.WithCancel(context.Background())
@@ -72,7 +82,7 @@ func main() {
 	if url := os.Getenv("REDIS_URL"); url != "" {
 		ropts, err := redis.ParseURL(url)
 		if err != nil {
-			log.Fatalf("REDIS_URL: %v", err)
+			fatal("REDIS_URL is invalid", "err", err)
 		}
 		rdb = redis.NewClient(ropts)
 
@@ -80,22 +90,15 @@ func main() {
 		err = rdb.Ping(pctx).Err()
 		cancel()
 		if err != nil {
-			log.Fatalf("redis unreachable: %v", err)
+			fatal("redis unreachable", "err", err)
 		}
 
-		// INSTANCE_ID names this process. Random by default; set it when a
-		// load balancer must recognise instances by name (the redirect cookie
-		// carries this value).
-		instanceID := os.Getenv("INSTANCE_ID")
-		if instanceID == "" {
-			instanceID = newInstanceID()
-		}
-		log.Printf("multi-instance mode: instance %s", instanceID)
+		slog.Info("multi-instance mode")
 
 		if os.Getenv("PUBSUB") != "off" {
 			opts = append(opts, ws.WithBus(bus.NewRedisBus(rdb, instanceID)))
 		} else {
-			log.Printf("PUBSUB=off: ops are not published between instances")
+			slog.Warn("PUBSUB=off: ops are not published between instances")
 		}
 
 		// Document ownership: exactly one instance serves each document;
@@ -104,17 +107,16 @@ func main() {
 			ttl := envDuration("OWNER_TTL", defaultOwnerTTL)
 			renew := envDuration("OWNER_RENEW", defaultOwnerRenew)
 			if ttl <= 2*renew {
-				log.Fatalf("OWNER_TTL (%v) must be more than twice OWNER_RENEW (%v), or one slow heartbeat loses every document", ttl, renew)
+				fatal("OWNER_TTL must be more than twice OWNER_RENEW, or one slow heartbeat loses every document", "owner_ttl", ttl, "owner_renew", renew)
 			}
 			owners = ownership.New(ownership.NewRedisKV(rdb),
 				ownership.Info{ID: instanceID, URL: os.Getenv("PUBLIC_URL")},
 				ownership.Options{TTL: ttl, RenewEvery: renew})
 			opts = append(opts, ws.WithOwnership(owners), ws.WithIdleTimeout(envDuration("IDLE_TIMEOUT", defaultIdleTimeout)))
-			log.Printf("document ownership enabled (lease %v, renewed every %v, idle documents released after %v)",
-				ttl, renew, envDuration("IDLE_TIMEOUT", defaultIdleTimeout))
+			slog.Info("document ownership enabled", "lease", ttl, "renew_every", renew, "idle_release", envDuration("IDLE_TIMEOUT", defaultIdleTimeout))
 		}
 	} else {
-		log.Printf("REDIS_URL not set: single-instance mode")
+		slog.Info("REDIS_URL not set: single-instance mode")
 	}
 
 	// DATABASE_URL enables the metadata database (Postgres): owners,
@@ -124,22 +126,22 @@ func main() {
 		mctx, cancel := context.WithTimeout(ctx, 60*time.Second)
 		ms, err := meta.Open(mctx, url)
 		if err != nil {
-			log.Fatalf("metadata database: %v", err)
+			fatal("metadata database", "err", err)
 		}
 		if err := ms.Migrate(mctx); err != nil {
-			log.Fatalf("metadata database: %v", err)
+			fatal("metadata database", "err", err)
 		}
 		cancel()
 		metaStore = ms
-		log.Printf("metadata database connected, schema up to date")
+		slog.Info("metadata database connected, schema up to date")
 	} else {
-		log.Printf("DATABASE_URL not set: no metadata database")
+		slog.Info("DATABASE_URL not set: no metadata database")
 	}
 
 	// R2_* enable persistence: documents survive restarts.
 	if st := newSnapshotStore(rdb); st != nil {
 		interval := flushInterval()
-		log.Printf("persistence enabled: flushing changed documents every %v", interval)
+		slog.Info("persistence enabled", "flush_every", interval)
 
 		var snapshots ws.SnapshotStore = st
 		if metaStore != nil {
@@ -148,11 +150,11 @@ func main() {
 		}
 		opts = append(opts, ws.WithPersistence(snapshots, interval))
 	} else {
-		log.Printf("R2_* not set: documents live in memory only and are lost on restart")
+		slog.Warn("R2_* not set: documents live in memory only and are lost on restart")
 	}
 
 	if owners != nil && os.Getenv("R2_ENDPOINT") == "" {
-		log.Printf("WARNING: ownership is on but persistence is off: a document is lost when its instance stops or fails over, and idle documents are never released")
+		slog.Warn("ownership is on but persistence is off: a document is lost when its instance stops or fails over, and idle documents are never released")
 	}
 
 	hubs := ws.NewHubManager(maxDocuments, opts...)
@@ -164,9 +166,9 @@ func main() {
 	// valid document id can be opened by anyone (the behaviour before Stage 11).
 	if secret := os.Getenv("JWT_SECRET"); secret != "" {
 		if metaStore == nil {
-			log.Fatalf("JWT_SECRET is set but DATABASE_URL is not: accounts need the database")
+			fatal("JWT_SECRET is set but DATABASE_URL is not: accounts need the database")
 		}
-		svc, limiter := newAuthService(secret, metaStore, rdb)
+		svc, limiter := newAuthService(secret, metaStore, rdb, metrics)
 		origins := splitList(os.Getenv("CORS_ORIGINS"))
 
 		// Authorization: permission changes travel as events (Redis pub/sub
@@ -177,7 +179,8 @@ func main() {
 			notifier = perms.NewRedisNotifier(rdb)
 		}
 		router := perms.NewRouter()
-		go router.Serve(runCtx, notifier, log.Printf)
+		permLog := slog.With("component", "perms")
+		go router.Serve(runCtx, notifier, func(format string, args ...any) { permLog.Warn(fmt.Sprintf(format, args...)) })
 
 		serverOpts = append(serverOpts, ws.WithAuth(svc), ws.WithAllowedOrigins(origins), ws.WithAuthorizer(metaStore, router))
 		mux.Handle("/auth/", auth.NewHandler(svc, auth.HTTPConfig{
@@ -187,14 +190,14 @@ func main() {
 		api := auth.CORS(origins, docs.NewHandler(docs.Config{Store: metaStore, Verifier: svc, Notifier: notifier, Limiter: limiter}))
 		mux.Handle("/docs", api)
 		mux.Handle("/docs/", api)
-		log.Printf("authorization enabled: documents must be created through POST /docs (ids are server-generated)")
+		slog.Info("authorization enabled: documents must be created through POST /docs (ids are server-generated)")
 		go svc.RunCleanup(runCtx, time.Hour) // stops at the end of shutdown
 		if len(origins) == 0 {
-			log.Printf("CORS_ORIGINS not set: browsers on OTHER origins cannot call /auth/* (set it to your frontend's origin)")
+			slog.Warn("CORS_ORIGINS not set: browsers on OTHER origins cannot call /auth/* (set it to your frontend's origin)")
 		}
-		log.Printf("authentication enabled (guest login: %v)", os.Getenv("ALLOW_GUEST") == "on")
+		slog.Info("authentication enabled", "guest_login", os.Getenv("ALLOW_GUEST") == "on")
 	} else {
-		log.Printf("WARNING: JWT_SECRET not set: authentication is OFF, anyone can open any document")
+		slog.Warn("JWT_SECRET not set: authentication is OFF, anyone can open any document")
 	}
 
 	server := ws.NewServer(hubs, serverOpts...)
@@ -215,16 +218,16 @@ func main() {
 	var metricsSrv *http.Server
 	if token := os.Getenv("METRICS_TOKEN"); token != "" {
 		mux.Handle("GET /metrics", metrics.Handler(token))
-		log.Printf("metrics: /metrics on the public port (bearer token required)")
+		slog.Info("metrics on the public port at /metrics (bearer token required)")
 	}
 	if addr := os.Getenv("METRICS_ADDR"); addr != "" {
 		mm := http.NewServeMux()
 		mm.Handle("GET /metrics", metrics.Handler(""))
 		metricsSrv = &http.Server{Addr: addr, Handler: mm}
 		go func() {
-			log.Printf("metrics: listening on %s", addr)
+			slog.Info("metrics listener started", "addr", addr)
 			if err := metricsSrv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
-				log.Fatalf("metrics listener: %v", err)
+				fatal("metrics listener", "err", err)
 			}
 		}()
 	}
@@ -236,9 +239,9 @@ func main() {
 	srv := &http.Server{Addr: ":" + port, Handler: mux}
 
 	go func() {
-		log.Printf("listening on %s", srv.Addr)
+		slog.Info("listening", "addr", srv.Addr)
 		if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
-			log.Fatal(err)
+			fatal("http server", "err", err)
 		}
 	}()
 
@@ -250,19 +253,19 @@ func main() {
 	//    keep working: their clients are not disturbed yet.
 	draining.Store(true)
 	hubs.Drain()
-	log.Printf("draining for %v: /healthz now answers 503 (press Ctrl-C again to skip the wait)", drainFor)
+	slog.Info("draining: /healthz now answers 503 (press Ctrl-C again to skip the wait)", "for", drainFor)
 	waitForDrain(drainFor)
 
 	// 2. Stop: close the listener, then flush every document and close its
 	//    clients with 1001 so they reconnect to another instance. Hubs release
 	//    their ownership leases only AFTER their final flush, so the instance
 	//    that takes a document over loads the latest snapshot.
-	log.Printf("shutting down: flushing documents")
+	slog.Info("shutting down: flushing documents")
 	sctx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
 	defer cancel()
 	srv.Shutdown(sctx) // stop accepting new connections (open WebSockets are not tracked by it)
 	if err := hubs.Shutdown(sctx); err != nil {
-		log.Printf("shutdown: some documents may not have been flushed: %v", err)
+		slog.Error("shutdown: some documents may not have been flushed", "err", err)
 	}
 	// Hubs release their ownership as they stop; this releases anything left and stops the heartbeat.
 	if owners != nil {
@@ -279,7 +282,7 @@ func main() {
 	if metaStore != nil {
 		metaStore.Close()
 	}
-	log.Printf("bye")
+	slog.Info("bye")
 }
 
 // waitForDrain waits d, or less if a second Ctrl-C/SIGTERM arrives. A second
@@ -295,16 +298,16 @@ func waitForDrain(d time.Duration) {
 	select {
 	case <-time.After(d):
 	case <-again:
-		log.Printf("second signal: skipping the rest of the drain")
+		slog.Info("second signal: skipping the rest of the drain")
 	}
 }
 
 // newAuthService builds the auth service from the environment. A bad value is
 // fatal: silently falling back to weaker settings would be worse than not starting.
-func newAuthService(secret string, db *meta.Store, rdb *redis.Client) (*auth.Service, auth.Limiter) {
+func newAuthService(secret string, db *meta.Store, rdb *redis.Client, metrics *obs.Metrics) (*auth.Service, auth.Limiter) {
 	key, err := auth.NewKey(secret)
 	if err != nil {
-		log.Fatalf("JWT_SECRET: %v", err)
+		fatal("JWT_SECRET", "err", err)
 	}
 	keys := []auth.Key{key}
 	// During key rotation: put the NEW secret in JWT_SECRET and the old one
@@ -313,7 +316,7 @@ func newAuthService(secret string, db *meta.Store, rdb *redis.Client) (*auth.Ser
 	if prev := os.Getenv("JWT_SECRET_PREVIOUS"); prev != "" {
 		pk, err := auth.NewKey(prev)
 		if err != nil {
-			log.Fatalf("JWT_SECRET_PREVIOUS: %v", err)
+			fatal("JWT_SECRET_PREVIOUS", "err", err)
 		}
 		keys = append(keys, pk)
 	}
@@ -326,7 +329,7 @@ func newAuthService(secret string, db *meta.Store, rdb *redis.Client) (*auth.Ser
 	if rdb != nil {
 		tickets, limits = auth.NewRedisTicketStore(rdb), auth.NewRedisLimiter(rdb)
 	} else {
-		log.Printf("WARNING: no REDIS_URL: WebSocket tickets and login rate limits are per-process (fine for ONE instance only)")
+		slog.Warn("no REDIS_URL: WebSocket tickets and login rate limits are per-process (fine for ONE instance only)")
 		tickets, limits = auth.NewMemoryTicketStore(nil), auth.NewMemoryLimiter(nil)
 	}
 
@@ -337,9 +340,12 @@ func newAuthService(secret string, db *meta.Store, rdb *redis.Client) (*auth.Ser
 		GuestTTL:   envDuration("GUEST_TTL", auth.DefaultGuestTTL),
 		AllowGuest: os.Getenv("ALLOW_GUEST") == "on",
 		Hasher:     auth.NewHasher(envInt("HASH_CONCURRENCY", 0)),
+		Logf:       func(format string, args ...any) { slog.Warn(fmt.Sprintf(format, args...), "component", "auth") },
+		OnEvent:    func(e string) { metrics.AuthEvents.WithLabelValues(e).Inc() },
 	})
+	obs.ZeroLabels(metrics.AuthEvents, auth.EventNames)
 	if err != nil {
-		log.Fatalf("auth: %v", err)
+		fatal("auth", "err", err)
 	}
 	return svc, limits
 }
@@ -352,7 +358,7 @@ func envInt(name string, def int) int {
 	}
 	n, err := strconv.Atoi(v)
 	if err != nil || n < 0 {
-		log.Fatalf("%s %q: want a non-negative integer", name, v)
+		fatal("want a non-negative integer", "var", name, "value", v)
 	}
 	return n
 }
@@ -390,7 +396,7 @@ func newSnapshotStore(rdb *redis.Client) *store.Store {
 		}
 	}
 	if len(missing) > 0 {
-		log.Fatalf("incomplete persistence configuration, missing: %s", strings.Join(missing, ", "))
+		fatal("incomplete persistence configuration", "missing", strings.Join(missing, ", "))
 	}
 
 	blob := store.NewS3Blob(store.NewR2Client(endpoint, keyID, secret), bucket)
@@ -420,7 +426,7 @@ func envDuration(name string, def time.Duration) time.Duration {
 	}
 	d, err := time.ParseDuration(v)
 	if err != nil || d <= 0 {
-		log.Fatalf("%s %q: want a positive duration such as 10s", name, v)
+		fatal("want a positive duration such as 10s", "var", name, "value", v)
 	}
 	return d
 }
@@ -429,8 +435,34 @@ func envDuration(name string, def time.Duration) time.Duration {
 // published messages. Random, so two instances can never share one.
 func newInstanceID() string {
 	var b [8]byte
-	if _, err := rand.Read(b[:]); err != nil {
-		log.Fatalf("instance id: %v", err)
-	}
+	rand.Read(b[:]) // never fails (Go 1.24+: it crashes the program instead)
 	return "inst-" + hex.EncodeToString(b[:])
+}
+
+// setupLogging makes a log/slog logger the default for the whole process:
+// text (default, for people) or JSON (LOG_FORMAT=json, for log pipelines),
+// at LOG_LEVEL (debug, info, warn, error; default info). Every line carries
+// instance=<id>, so lines from several instances can be told apart once
+// collected together. slog.SetDefault also routes the standard log package
+// through it, so any remaining log.Printf calls end up in the same stream.
+func setupLogging(instanceID string) {
+	level := slog.LevelInfo
+	if v := os.Getenv("LOG_LEVEL"); v != "" {
+		if err := level.UnmarshalText([]byte(v)); err != nil {
+			level = slog.LevelInfo
+		}
+	}
+	opts := &slog.HandlerOptions{Level: level}
+	var h slog.Handler = slog.NewTextHandler(os.Stderr, opts)
+	if os.Getenv("LOG_FORMAT") == "json" {
+		h = slog.NewJSONHandler(os.Stderr, opts)
+	}
+	slog.SetDefault(slog.New(h).With("instance", instanceID))
+}
+
+// fatal logs at error level and exits: slog has no Fatal, on purpose (exiting
+// is the program's decision, not the logger's).
+func fatal(msg string, args ...any) {
+	slog.Error(msg, args...)
+	os.Exit(1)
 }

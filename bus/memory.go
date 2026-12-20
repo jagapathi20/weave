@@ -34,13 +34,13 @@ type memBus struct {
 
 type memSub struct {
 	origin string
-	ch     chan []byte
+	ch     chan Message
 	broker *MemoryBroker
 	docID  string
 	once   sync.Once
 }
 
-func (m *memBus) Publish(ctx context.Context, docID string, payload []byte) error {
+func (m *memBus) Publish(ctx context.Context, docID string, msg Message) error {
 	b := m.broker
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -49,7 +49,7 @@ func (m *memBus) Publish(ctx context.Context, docID string, payload []byte) erro
 			continue
 		}
 		select {
-		case s.ch <- payload:
+		case s.ch <- msg:
 		case <-ctx.Done():
 			return ctx.Err()
 		}
@@ -59,14 +59,14 @@ func (m *memBus) Publish(ctx context.Context, docID string, payload []byte) erro
 
 func (m *memBus) Subscribe(ctx context.Context, docID string) (Subscription, error) {
 	b := m.broker
-	s := &memSub{origin: m.instanceID, ch: make(chan []byte, 4096), broker: b, docID: docID}
+	s := &memSub{origin: m.instanceID, ch: make(chan Message, 4096), broker: b, docID: docID}
 	b.mu.Lock()
 	b.subs[docID] = append(b.subs[docID], s)
 	b.mu.Unlock()
 	return s, nil
 }
 
-func (s *memSub) C() <-chan []byte { return s.ch }
+func (s *memSub) C() <-chan Message { return s.ch }
 
 func (s *memSub) Close() error {
 	s.once.Do(func() {

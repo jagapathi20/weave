@@ -4,7 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"log"
+	"log/slog"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -87,8 +87,8 @@ type Hub struct {
 	// for publishCh, the publisher goroutine) afterwards.
 	bus       bus.Bus
 	loader    SnapshotLoader
-	remote    <-chan []byte // ops from OTHER instances; nil => never selected
-	publishCh chan []byte   // ops to replicate; drained by the publisher goroutine
+	remote    <-chan bus.Message // ops from OTHER instances; nil => never selected
+	publishCh chan bus.Message   // ops to replicate; drained by the publisher goroutine
 
 	droppedPublishes atomic.Uint64 // ops we failed to replicate (see publish)
 
@@ -131,6 +131,7 @@ type Hub struct {
 	leaseLost <-chan struct{}  // closed when the lease can no longer be trusted (nil: never)
 	onStop    func(*Hub)       // called by the hub when it is done, so the manager forgets it
 	m         *obs.Metrics     // never nil (noMetrics by default)
+	log       *slog.Logger     // every line carries doc=<id> (set by the manager)
 	sub       bus.Subscription // the bus subscription, if any
 	idleAfter time.Duration    // retire after this long with no clients (0: never)
 	idleTimer *time.Timer      // armed only while there are no clients
@@ -242,7 +243,7 @@ func (h *Hub) teardown(flush bool) {
 	if flush {
 		h.finalFlush()
 	} else {
-		log.Printf("hub[%s]: abandoning the document without flushing", h.id)
+		h.log.Warn("abandoning the document without flushing")
 	}
 
 	// 1001, not an empty close frame: browsers report an empty one as 1005
@@ -267,7 +268,7 @@ func (h *Hub) teardown(flush bool) {
 	if h.lease != nil {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		if err := h.lease.Release(ctx); err != nil {
-			log.Printf("hub[%s]: releasing ownership failed (it will expire by itself): %v", h.id, err)
+			h.log.Warn("releasing ownership failed; it will expire by itself", "err", err)
 		}
 		cancel()
 	}
@@ -285,19 +286,24 @@ func (h *Hub) FailedFlushes() uint64 { return h.failedFlushes.Load() }
 // may have diverged.
 func (h *Hub) DroppedPublishes() uint64 { return h.droppedPublishes.Load() }
 
+// Requests carry the trace id of the client message they came from, so
+// everything the hub logs (or replicates) about this op can be found by it.
 type insertRequest struct {
-	from *Client
-	op   crdt.InsertOp
+	from  *Client
+	op    crdt.InsertOp
+	trace string
 }
 
 type deleteRequest struct {
-	from *Client
-	op   crdt.DeleteOp
+	from  *Client
+	op    crdt.DeleteOp
+	trace string
 }
 
 func NewHub(doc *crdt.Document) *Hub {
 	return &Hub{
 		m:          noMetrics,
+		log:        slog.Default(),
 		doc:        doc,
 		clients:    make(map[*Client]bool),
 		register:   make(chan *Client),
@@ -348,12 +354,12 @@ func (h *Hub) Run() {
 			if _, ok := h.clients[c]; ok {
 				delete(h.clients, c)
 				c.closeSend()
-				log.Printf("hub[%s]: client %s disconnected (%d total)", h.id, c.siteID, len(h.clients))
+				h.log.Info("client disconnected", "site", c.siteID, "clients", len(h.clients))
 				h.armIdle()
 			} else if _, ok := h.joining[c]; ok {
 				delete(h.joining, c)
 				c.closeSend()
-				log.Printf("hub[%s]: client %s left while joining", h.id, c.siteID)
+				h.log.Info("client left while joining", "site", c.siteID)
 				h.armIdle()
 			}
 
@@ -365,13 +371,13 @@ func (h *Hub) Run() {
 
 		// An op that another INSTANCE applied. A nil h.remote (no bus) is
 		// never ready in a select, so this case simply never fires.
-		case raw, ok := <-h.remote:
+		case msg, ok := <-h.remote:
 			if !ok {
-				log.Printf("hub[%s]: bus subscription closed; running local-only from now on", h.id)
+				h.log.Warn("DEGRADED: bus subscription closed; running local-only from now on")
 				h.remote = nil
 				continue
 			}
-			h.applyRemote(raw)
+			h.applyRemote(msg)
 
 		case <-tick:
 			h.maybeFlush()
@@ -384,14 +390,14 @@ func (h *Hub) Run() {
 		case <-h.idleC:
 			h.idleTimer, h.idleC = nil, nil
 			if h.members() == 0 {
-				log.Printf("hub[%s]: idle for %v, flushing and releasing the document", h.id, h.idleAfter)
+				h.log.Info("idle: flushing and releasing the document", "idle_for", h.idleAfter)
 				h.teardown(true)
 				return
 			}
 
 		// We can no longer prove we are the owner. Stop at once; do NOT flush.
 		case <-h.leaseLost:
-			log.Printf("hub[%s]: ownership lease lost; stopping", h.id)
+			h.log.Error("ownership lease lost; stopping without flushing")
 			h.teardown(false)
 			return
 
@@ -407,24 +413,28 @@ func (h *Hub) handleInsert(req insertRequest) {
 	defer h.observeProcessing("insert", time.Now())
 	if err := h.doc.ApplyRemoteInsert(req.op); err != nil {
 		h.m.Ops.WithLabelValues("local", "insert", "rejected").Inc()
-		req.from.sendError(err.Error())
+		warnLimited(h.log, "op_rejected", "op rejected", "trace", req.trace, "site", req.from.siteID, "type", "insert", "err", err)
+		req.from.sendErrorTraced(err.Error(), req.trace)
 		return
 	}
 	h.m.Ops.WithLabelValues("local", "insert", "applied").Inc()
+	h.log.Debug("op applied", "trace", req.trace, "site", req.from.siteID, "type", "insert")
 	h.dirty = true
-	h.replicate(req.from, MsgInsertAck, toInsertPayload(req.op))
+	h.replicate(req.from, MsgInsertAck, toInsertPayload(req.op), req.trace)
 }
 
 func (h *Hub) handleDelete(req deleteRequest) {
 	defer h.observeProcessing("delete", time.Now())
 	if err := h.doc.ApplyRemoteDelete(req.op); err != nil {
 		h.m.Ops.WithLabelValues("local", "delete", "rejected").Inc()
-		req.from.sendError(err.Error())
+		warnLimited(h.log, "op_rejected", "op rejected", "trace", req.trace, "site", req.from.siteID, "type", "delete", "err", err)
+		req.from.sendErrorTraced(err.Error(), req.trace)
 		return
 	}
 	h.m.Ops.WithLabelValues("local", "delete", "applied").Inc()
+	h.log.Debug("op applied", "trace", req.trace, "site", req.from.siteID, "type", "delete")
 	h.dirty = true
-	h.replicate(req.from, MsgDeleteAck, DeletePayload{ID: toWireID(req.op.ID)})
+	h.replicate(req.from, MsgDeleteAck, DeletePayload{ID: toWireID(req.op.ID)}, req.trace)
 }
 
 // observeProcessing is deferred with time.Now() evaluated at the defer
@@ -436,29 +446,29 @@ func (h *Hub) observeProcessing(kind string, start time.Time) {
 // replicate is the path for an op that arrived from a LOCAL client: encode
 // it once, broadcast to the other local clients, and queue it for
 // publication to other instances. The same bytes serve both purposes.
-func (h *Hub) replicate(origin *Client, t MsgType, payload any) {
+func (h *Hub) replicate(origin *Client, t MsgType, payload any, trace string) {
 	raw, err := encode(t, payload)
 	if err != nil {
-		log.Printf("hub[%s]: encode: %v", h.id, err)
+		h.log.Error("encode failed", "trace", trace, "err", err)
 		return
 	}
 	h.broadcastRaw(origin, raw)
-	h.publish(raw)
+	h.publish(bus.Message{Payload: raw, Trace: trace})
 }
 
 // publish hands raw to the publisher goroutine WITHOUT blocking the hub:
 // a Redis round trip per keystroke would stall every client in the room.
 // If the queue is full the op is counted and logged, never silently lost.
-func (h *Hub) publish(raw []byte) {
+func (h *Hub) publish(msg bus.Message) {
 	if h.publishCh == nil {
 		return
 	}
 	select {
-	case h.publishCh <- raw:
+	case h.publishCh <- msg:
 	default:
 		h.droppedPublishes.Add(1)
 		h.m.ReplicationErrors.WithLabelValues("publish_queue_full").Inc()
-		log.Printf("hub[%s]: publish queue full, op NOT replicated (instances may diverge)", h.id)
+		warnLimited(h.log, "publish_queue_full", "publish queue full: op NOT replicated, instances may diverge", "trace", msg.Trace)
 	}
 }
 
@@ -466,14 +476,14 @@ func (h *Hub) publish(raw []byte) {
 // single goroutine, publishing one message at a time, keeps this instance's
 // ops in the order they were applied (Redis then preserves that order).
 func (h *Hub) publisher() {
-	for raw := range h.publishCh {
+	for msg := range h.publishCh {
 		ctx, cancel := context.WithTimeout(context.Background(), publishTimeout)
-		err := h.bus.Publish(ctx, h.id, raw)
+		err := h.bus.Publish(ctx, h.id, msg)
 		cancel()
 		if err != nil {
 			h.droppedPublishes.Add(1)
 			h.m.ReplicationErrors.WithLabelValues("publish_failed").Inc()
-			log.Printf("hub[%s]: publish failed, op NOT replicated: %v", h.id, err)
+			warnLimited(h.log, "publish_failed", "publish failed: op NOT replicated", "trace", msg.Trace, "err", err)
 		}
 	}
 }
@@ -482,12 +492,13 @@ func (h *Hub) publisher() {
 // to local clients. It deliberately does NOT publish: the op already
 // reached every instance via the bus, and re-publishing would make ops
 // bounce between instances forever.
-func (h *Hub) applyRemote(raw []byte) {
+func (h *Hub) applyRemote(msg bus.Message) {
 	defer h.observeProcessing("remote", time.Now())
+	raw := msg.Payload
 	env, err := decode(raw)
 	if err != nil {
 		h.m.ReplicationErrors.WithLabelValues("bad_remote_message").Inc()
-		log.Printf("hub[%s]: bad remote message: %v", h.id, err)
+		warnLimited(h.log, "bad_remote_message", "bad remote message", "trace", msg.Trace, "err", err)
 		return
 	}
 	switch env.Type {
@@ -495,32 +506,33 @@ func (h *Hub) applyRemote(raw []byte) {
 		var p InsertPayload
 		if err := json.Unmarshal(env.Payload, &p); err != nil {
 			h.m.ReplicationErrors.WithLabelValues("bad_remote_message").Inc()
-			log.Printf("hub[%s]: bad remote insert: %v", h.id, err)
+			warnLimited(h.log, "bad_remote_message", "bad remote insert", "trace", msg.Trace, "err", err)
 			return
 		}
 		if err := h.doc.ApplyRemoteInsert(p.toOp()); err != nil {
 			h.m.Ops.WithLabelValues("remote", "insert", "rejected").Inc()
-			log.Printf("hub[%s]: remote insert %v not applied: %v", h.id, p.ID, err)
+			warnLimited(h.log, "remote_op_rejected", "remote insert not applied", "trace", msg.Trace, "id", p.ID, "err", err)
 			return
 		}
 	case MsgDeleteAck:
 		var p DeletePayload
 		if err := json.Unmarshal(env.Payload, &p); err != nil {
 			h.m.ReplicationErrors.WithLabelValues("bad_remote_message").Inc()
-			log.Printf("hub[%s]: bad remote delete: %v", h.id, err)
+			warnLimited(h.log, "bad_remote_message", "bad remote delete", "trace", msg.Trace, "err", err)
 			return
 		}
 		if err := h.doc.ApplyRemoteDelete(p.toOp()); err != nil {
 			h.m.Ops.WithLabelValues("remote", "delete", "rejected").Inc()
-			log.Printf("hub[%s]: remote delete %v not applied: %v", h.id, p.ID, err)
+			warnLimited(h.log, "remote_op_rejected", "remote delete not applied", "trace", msg.Trace, "id", p.ID, "err", err)
 			return
 		}
 	default:
 		h.m.ReplicationErrors.WithLabelValues("bad_remote_message").Inc()
-		log.Printf("hub[%s]: unexpected remote message type %q", h.id, env.Type)
+		warnLimited(h.log, "bad_remote_message", "unexpected remote message type", "trace", msg.Trace, "type", env.Type)
 		return
 	}
 	h.m.Ops.WithLabelValues("remote", opType(env.Type), "applied").Inc()
+	h.log.Debug("remote op applied", "trace", msg.Trace, "type", opType(env.Type))
 	h.dirty = true
 	h.broadcastRaw(nil, raw) // nil origin: every local client gets it
 }
@@ -561,13 +573,13 @@ func (h *Hub) bootstrap() {
 	if h.bus != nil {
 		s, err := h.bus.Subscribe(ctx, h.id) // 1
 		if err != nil {
-			log.Printf("hub[%s]: DEGRADED: cannot subscribe, no cross-instance sync: %v", h.id, err)
+			h.log.Error("DEGRADED: cannot subscribe, no cross-instance sync", "err", err)
 		} else {
 			sub = s
 		}
 	}
 	// A nil channel never fires in a select: the same trick as in Run.
-	var subC <-chan []byte
+	var subC <-chan bus.Message
 	if sub != nil {
 		subC = sub.C()
 	}
@@ -584,20 +596,20 @@ func (h *Hub) bootstrap() {
 			done <- result{ops, deleted, err}
 		}()
 
-		var buffered [][]byte // 2
+		var buffered []bus.Message // 2
 	loading:
 		for {
 			select {
-			case raw, ok := <-subC:
+			case msg, ok := <-subC:
 				if !ok {
-					log.Printf("hub[%s]: DEGRADED: subscription closed during bootstrap", h.id)
+					h.log.Error("DEGRADED: subscription closed during bootstrap")
 					sub, subC = nil, nil
 					continue
 				}
-				buffered = append(buffered, raw)
+				buffered = append(buffered, msg)
 			case r := <-done:
 				if r.err != nil {
-					log.Printf("hub[%s]: DEGRADED: snapshot load failed; serving from memory only and NOT persisting: %v", h.id, r.err)
+					h.log.Error("DEGRADED: snapshot load failed; serving from memory only and NOT persisting", "err", r.err)
 					h.persist = false
 					if sub != nil {
 						sub.Close()
@@ -606,12 +618,12 @@ func (h *Hub) bootstrap() {
 				}
 				for _, op := range r.ops { // 4
 					if err := h.doc.ApplyRemoteInsert(op); err != nil {
-						log.Printf("hub[%s]: snapshot op %v: %v", h.id, op.ID, err)
+						h.log.Warn("snapshot op not applied", "id", op.ID, "err", err)
 					}
 				}
 				for _, id := range r.deleted {
 					if err := h.doc.ApplyRemoteDelete(crdt.DeleteOp{ID: id}); err != nil {
-						log.Printf("hub[%s]: snapshot delete %v: %v", h.id, id, err)
+						h.log.Warn("snapshot delete not applied", "id", id, "err", err)
 					}
 				}
 				break loading
@@ -620,25 +632,25 @@ func (h *Hub) bootstrap() {
 		// Messages that arrived after the loader finished but are still queued.
 		for drained := false; !drained; {
 			select {
-			case raw, ok := <-subC:
+			case msg, ok := <-subC:
 				if !ok {
 					drained = true
 					break
 				}
-				buffered = append(buffered, raw)
+				buffered = append(buffered, msg)
 			default:
 				drained = true
 			}
 		}
-		for _, raw := range buffered { // 5
-			h.applyRemote(raw)
+		for _, msg := range buffered { // 5
+			h.applyRemote(msg)
 		}
 	}
 
 	if sub != nil { // 6
 		h.sub = sub
 		h.remote = subC
-		h.publishCh = make(chan []byte, publishQueueSize)
+		h.publishCh = make(chan bus.Message, publishQueueSize)
 		go h.publisher()
 	}
 }
@@ -673,7 +685,7 @@ func (h *Hub) flushFinished(err error) {
 		h.dirty = true // not durable yet: try again on the next tick
 		h.failedFlushes.Add(1)
 		h.m.Flushes.WithLabelValues("error").Inc()
-		log.Printf("hub[%s]: flush FAILED, will retry (data since the last good flush is at risk): %v", h.id, err)
+		warnLimited(h.log, "flush_failed", "flush failed, will retry: edits since the last good flush are at risk", "err", err)
 		return
 	}
 	h.flushes.Add(1)
@@ -691,7 +703,7 @@ func (h *Hub) finalFlush() {
 		case err := <-h.flushDone:
 			h.flushFinished(err)
 		case <-time.After(shutdownFlushTimeout):
-			log.Printf("hub[%s]: in-flight flush did not finish during shutdown", h.id)
+			h.log.Error("in-flight flush did not finish during shutdown")
 		}
 	}
 	if !h.dirty {
@@ -703,7 +715,7 @@ func (h *Hub) finalFlush() {
 	if err := h.saver.Save(ctx, h.id, ops, deleted); err != nil {
 		h.failedFlushes.Add(1)
 		h.m.Flushes.WithLabelValues("error").Inc()
-		log.Printf("hub[%s]: FINAL flush failed, unsaved edits are lost: %v", h.id, err)
+		h.log.Error("FINAL flush failed: unsaved edits are lost", "err", err)
 		return
 	}
 	h.dirty = false
@@ -796,14 +808,14 @@ func (h *Hub) finishJoin(r joinResult) {
 	delete(h.joining, r.c)
 
 	if r.err != nil {
-		log.Printf("hub[%s]: snapshot for %s failed: %v", h.id, r.c.siteID, r.err)
+		h.log.Error("encoding snapshot for a joining client failed", "site", r.c.siteID, "err", r.err)
 		r.c.closeSend()
 		h.armIdle()
 		return
 	}
 	if !r.c.trySend(r.raw) {
 		h.m.Drops.WithLabelValues("slow_joiner").Inc()
-		log.Printf("hub[%s]: client %s send buffer full at registration, dropping", h.id, r.c.siteID)
+		warnLimited(h.log, "slow_joiner", "dropping client: send buffer full at registration", "site", r.c.siteID)
 		r.c.closeSend()
 		h.armIdle()
 		return
@@ -811,14 +823,14 @@ func (h *Hub) finishJoin(r joinResult) {
 	for _, raw := range j.buffered {
 		if !r.c.trySend(raw) {
 			h.m.Drops.WithLabelValues("slow_joiner").Inc()
-			log.Printf("hub[%s]: client %s could not take its buffered edits, dropping", h.id, r.c.siteID)
+			warnLimited(h.log, "slow_joiner", "dropping client: could not take its buffered edits", "site", r.c.siteID)
 			r.c.closeSend()
 			h.armIdle()
 			return
 		}
 	}
 	h.clients[r.c] = true
-	log.Printf("hub[%s]: client %s connected (%d total)", h.id, r.c.siteID, len(h.clients))
+	h.log.Info("client connected", "site", r.c.siteID, "clients", len(h.clients))
 }
 
 // broadcastRaw sends already-encoded bytes to every local client except
@@ -831,7 +843,7 @@ func (h *Hub) broadcastRaw(origin *Client, raw []byte) {
 		}
 		if !c.trySend(raw) {
 			h.m.Drops.WithLabelValues("slow_client").Inc()
-			log.Printf("hub[%s]: client %s send buffer full, dropping", h.id, c.siteID)
+			warnLimited(h.log, "slow_client", "dropping client: send buffer full", "site", c.siteID)
 			delete(h.clients, c)
 			c.closeSend()
 		}
@@ -844,7 +856,7 @@ func (h *Hub) broadcastRaw(origin *Client, raw []byte) {
 		}
 		if len(j.buffered) >= maxJoinBuffer {
 			h.m.Drops.WithLabelValues("slow_joiner").Inc()
-			log.Printf("hub[%s]: client %s is too slow to join (%d edits waiting), dropping", h.id, c.siteID, len(j.buffered))
+			warnLimited(h.log, "slow_joiner", "dropping client: too slow to join", "site", c.siteID, "waiting", len(j.buffered))
 			delete(h.joining, c)
 			c.closeSend()
 			continue

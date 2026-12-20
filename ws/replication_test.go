@@ -298,7 +298,7 @@ func TestBootstrapSubscribesFirstAndBuffersDuringLoad(t *testing.T) {
 	other := broker.NewBus("B")
 	for _, op := range all[4:] {
 		raw, _ := encode(MsgInsertAck, toInsertPayload(op))
-		if err := other.Publish(context.Background(), "boot", raw); err != nil {
+		if err := other.Publish(context.Background(), "boot", bus.Message{Payload: raw}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -327,7 +327,7 @@ func TestBootstrapSubscribesFirstAndBuffersDuringLoad(t *testing.T) {
 
 type stuckBus struct{}
 
-func (stuckBus) Publish(ctx context.Context, docID string, payload []byte) error {
+func (stuckBus) Publish(ctx context.Context, docID string, msg bus.Message) error {
 	<-ctx.Done() // a Redis that never answers
 	return ctx.Err()
 }
@@ -337,8 +337,8 @@ func (stuckBus) Subscribe(ctx context.Context, docID string) (bus.Subscription, 
 
 type stuckSub struct{}
 
-func (stuckSub) C() <-chan []byte { return nil }
-func (stuckSub) Close() error     { return nil }
+func (stuckSub) C() <-chan bus.Message { return nil }
+func (stuckSub) Close() error          { return nil }
 
 func TestHubNeverBlocksOnSlowPublish(t *testing.T) {
 	h := NewHub(crdt.NewDocument("server"))

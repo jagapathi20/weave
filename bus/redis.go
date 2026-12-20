@@ -3,15 +3,17 @@ package bus
 import (
 	"context"
 	"encoding/json"
-	"log"
+	"log/slog"
 
 	"github.com/redis/go-redis/v9"
 )
 
 // wire is what actually travels through Redis: the payload plus the id of
-// the instance that published it, so receivers can drop their own echoes
+// the instance that published it, so receivers can drop their own echoes,
+// and the trace id of the client message behind it.
 type wire struct {
 	Origin  string          `json:"o"`
+	Trace   string          `json:"t,omitempty"`
 	Payload json.RawMessage `json:"p"`
 }
 
@@ -30,8 +32,8 @@ func NewRedisBus(rdb *redis.Client, instanceID string) *RedisBus {
 	return &RedisBus{rdb: rdb, instanceID: instanceID}
 }
 
-func (b *RedisBus) Publish(ctx context.Context, docID string, payload []byte) error {
-	data, err := json.Marshal(wire{Origin: b.instanceID, Payload: payload})
+func (b *RedisBus) Publish(ctx context.Context, docID string, msg Message) error {
+	data, err := json.Marshal(wire{Origin: b.instanceID, Trace: msg.Trace, Payload: msg.Payload})
 	if err != nil {
 		return err
 	}
@@ -51,19 +53,19 @@ func (b *RedisBus) Subscribe(ctx context.Context, docID string) (Subscription, e
 		return nil, err
 	}
 
-	out := make(chan []byte, subscriptionBuffer)
+	out := make(chan Message, subscriptionBuffer)
 	go func() {
 		defer close(out)
 		for msg := range ps.Channel(redis.WithChannelSize(subscriptionBuffer)) {
 			var w wire
 			if err := json.Unmarshal([]byte(msg.Payload), &w); err != nil {
-				log.Printf("bus: dropping malformed message on %s: %v", msg.Channel, err)
+				slog.Warn("bus: dropping malformed message", "channel", msg.Channel, "err", err)
 				continue
 			}
 			if w.Origin == b.instanceID {
 				continue // our own publish echoed back by redis
 			}
-			out <- w.Payload
+			out <- Message{Payload: w.Payload, Trace: w.Trace}
 		}
 	}()
 	return &redisSub{ps: ps, out: out}, nil
@@ -71,8 +73,8 @@ func (b *RedisBus) Subscribe(ctx context.Context, docID string) (Subscription, e
 
 type redisSub struct {
 	ps  *redis.PubSub
-	out chan []byte
+	out chan Message
 }
 
-func (s *redisSub) C() <-chan []byte { return s.out }
-func (s *redisSub) Close() error     { return s.ps.Close() }
+func (s *redisSub) C() <-chan Message { return s.out }
+func (s *redisSub) Close() error      { return s.ps.Close() }

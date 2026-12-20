@@ -4,7 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"log"
+	"log/slog"
 	"net"
 	"net/http"
 	"strconv"
@@ -334,7 +334,7 @@ func (h *Handler) fail(w http.ResponseWriter, err error) {
 		w.Header().Set("Retry-After", "1")
 		writeJSON(w, http.StatusServiceUnavailable, errBody("busy", "temporarily unavailable, retry shortly"))
 	default:
-		log.Printf("auth: internal error: %v", err)
+		slog.Error("auth: internal error", "err", err)
 		writeJSON(w, http.StatusInternalServerError, errBody("internal", "internal error"))
 	}
 }

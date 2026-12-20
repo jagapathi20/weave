@@ -4,7 +4,7 @@ import (
 	"context"
 	"embed"
 	"fmt"
-	"log"
+	"log/slog"
 	"sort"
 	"strconv"
 	"strings"
@@ -65,7 +65,7 @@ func (s *Store) migrate(ctx context.Context, migs []migration) error {
 			return fmt.Errorf("meta: migration %s failed: %w", m.name, err)
 		}
 		if applied {
-			log.Printf("meta: applied migration %s", m.name)
+			slog.Info("meta: applied migration", "name", m.name)
 		}
 	}
 	return nil

@@ -59,6 +59,7 @@ type Config struct {
 	Hasher     *Hasher
 	Now        func() time.Time // tests inject a fake clock
 	Logf       func(format string, args ...any)
+	OnEvent    func(event string) // one of EventNames per operation (metrics); nil: ignored
 }
 
 type Service struct {
@@ -101,6 +102,9 @@ func NewService(store Store, tickets TicketStore, limits Limiter, cfg Config) (*
 	if cfg.Logf == nil {
 		cfg.Logf = log.Printf
 	}
+	if cfg.OnEvent == nil {
+		cfg.OnEvent = func(string) {}
+	}
 	dummy, err := cfg.Hasher.Hash(context.Background(), "weave-dummy-password")
 	if err != nil {
 		return nil, err
@@ -129,6 +133,12 @@ type Tokens struct {
 
 // Register creates an account and logs it in.
 func (s *Service) Register(ctx context.Context, email, displayName, password, ip string) (Tokens, error) {
+	v, err := s.register(ctx, email, displayName, password, ip)
+	s.emit(eventFor("register", err))
+	return v, err
+}
+
+func (s *Service) register(ctx context.Context, email, displayName, password, ip string) (Tokens, error) {
 	email = strings.TrimSpace(email)
 	displayName = strings.TrimSpace(displayName)
 	if err := validateEmail(email); err != nil {
@@ -173,6 +183,12 @@ func (s *Service) Register(ctx context.Context, email, displayName, password, ip
 //     addresses. The limit is high on purpose: this is the one counter an
 //     attacker could use to lock a victim out, so it must be hard to reach.
 func (s *Service) Login(ctx context.Context, email, password, ip string) (Tokens, error) {
+	v, err := s.login(ctx, email, password, ip)
+	s.emit(eventFor("login", err))
+	return v, err
+}
+
+func (s *Service) login(ctx context.Context, email, password, ip string) (Tokens, error) {
 	email = strings.TrimSpace(email)
 	if email == "" || len(email) > maxEmailLen || password == "" || len(password) > maxPasswordBytes {
 		return Tokens{}, ErrInvalidCredentials
@@ -212,6 +228,12 @@ func (s *Service) Login(ctx context.Context, email, password, ip string) (Tokens
 // to try the editor). Off unless Config.AllowGuest. The per-address limit is
 // what stops someone filling the users table; PurgeExpired removes old guests.
 func (s *Service) Guest(ctx context.Context, ip string) (Tokens, error) {
+	v, err := s.guest(ctx, ip)
+	s.emit(eventFor("guest", err))
+	return v, err
+}
+
+func (s *Service) guest(ctx context.Context, ip string) (Tokens, error) {
 	if !s.cfg.AllowGuest {
 		return Tokens{}, ErrGuestsDisabled
 	}
@@ -264,29 +286,37 @@ func (s *Service) issue(ctx context.Context, u meta.User, guest bool) (Tokens, e
 // race between two tabs and answered with ErrRefreshRace, revoking nothing.
 func (s *Service) Refresh(ctx context.Context, refreshToken string) (Tokens, error) {
 	if refreshToken == "" || len(refreshToken) > maxRefreshLen {
+		s.emit("refresh_invalid")
 		return Tokens{}, ErrInvalidToken
 	}
 	now := s.cfg.Now()
 	next, err := randomToken()
 	if err != nil {
+		s.emit("refresh_failed")
 		return Tokens{}, err
 	}
 	userID, err := s.store.RotateRefreshToken(ctx, hashToken(refreshToken), hashToken(next), now.Add(s.cfg.RefreshTTL), now, s.cfg.ReuseGrace)
 	switch {
 	case errors.Is(err, meta.ErrTokenInvalid):
+		s.emit("refresh_invalid")
 		return Tokens{}, ErrInvalidToken
 	case errors.Is(err, meta.ErrTokenReused):
+		s.emit("refresh_reuse") // a stolen token, or a client that lost its newest one
 		s.cfg.Logf("auth: refresh token reuse detected; token family revoked")
 		return Tokens{}, ErrInvalidToken
 	case errors.Is(err, meta.ErrTokenRace):
+		s.emit("refresh_race")
 		return Tokens{}, ErrRefreshRace
 	case err != nil:
+		s.emit("refresh_failed")
 		return Tokens{}, err
 	}
 	access, _, err := s.keys.sign(userID, now, s.cfg.AccessTTL)
 	if err != nil {
+		s.emit("refresh_failed")
 		return Tokens{}, err
 	}
+	s.emit("refresh_ok")
 	return Tokens{AccessToken: access, RefreshToken: next, ExpiresIn: int(s.cfg.AccessTTL.Seconds())}, nil
 }
 
@@ -314,6 +344,12 @@ func (s *Service) VerifyAccess(token string) (Identity, error) {
 // identity. The ticket inherits the access token's expiry, so a connection
 // opened with it cannot outlive the token it came from.
 func (s *Service) IssueTicket(ctx context.Context, id Identity) (string, error) {
+	v, err := s.issueTicket(ctx, id)
+	s.emit(eventFor("ticket_issue", err))
+	return v, err
+}
+
+func (s *Service) issueTicket(ctx context.Context, id Identity) (string, error) {
 	tk := limitKey("ticket:user", id.UserID)
 	if err := s.blocked(ctx, rule{tk, ticketUserLimit}); err != nil {
 		return "", err
@@ -332,6 +368,12 @@ func (s *Service) IssueTicket(ctx context.Context, id Identity) (string, error) 
 // RedeemTicket consumes a ticket. A store failure is returned as an error
 // (the caller should answer 503), distinct from ErrInvalidToken (answer 401).
 func (s *Service) RedeemTicket(ctx context.Context, ticket string) (Identity, error) {
+	v, err := s.redeemTicket(ctx, ticket)
+	s.emit(eventFor("ticket_redeem", err))
+	return v, err
+}
+
+func (s *Service) redeemTicket(ctx context.Context, ticket string) (Identity, error) {
 	if ticket == "" || len(ticket) > maxRefreshLen {
 		return Identity{}, ErrInvalidToken
 	}
