@@ -9,6 +9,7 @@ import (
 
 	"github.com/jagapathi20/weave/bus"
 	"github.com/jagapathi20/weave/crdt"
+	"github.com/jagapathi20/weave/obs"
 	"github.com/jagapathi20/weave/ownership"
 )
 
@@ -82,6 +83,8 @@ type HubManager struct {
 	idleTimeout time.Duration       // retire idle documents after this long (needs persistence)
 
 	pending map[string]*pendingHub // documents being created right now (see Get)
+
+	metrics *obs.Metrics // never nil (noMetrics by default)
 }
 
 // pendingHub lets concurrent Gets for one new document share a single creation.
@@ -106,6 +109,10 @@ type ManagerOption func(*HubManager)
 // WithBus makes every hub replicate its ops to, and receive ops from, other
 // server instances through b.
 func WithBus(b bus.Bus) ManagerOption { return func(m *HubManager) { m.bus = b } }
+
+// WithMetrics records hub and connection metrics into reg (the Server uses
+// the manager's metrics too, so there is one option for both).
+func WithMetrics(reg *obs.Metrics) ManagerOption { return func(m *HubManager) { m.metrics = reg } }
 
 // WithSnapshotLoader sets where a newly created hub loads persisted state from.
 func WithSnapshotLoader(l SnapshotLoader) ManagerOption {
@@ -143,6 +150,7 @@ func NewHubManager(maxDocs int, opts ...ManagerOption) *HubManager {
 		hubs:    make(map[string]*Hub),
 		pending: make(map[string]*pendingHub),
 		maxDocs: maxDocs,
+		metrics: noMetrics,
 	}
 	for _, o := range opts {
 		o(m)
@@ -203,6 +211,7 @@ func (m *HubManager) Get(docID string) (*Hub, error) {
 		err = ErrShuttingDown
 	default:
 		m.hubs[docID] = h
+		m.metrics.OpenDocuments.Inc()
 	}
 	m.mu.Unlock()
 
@@ -254,6 +263,7 @@ func (m *HubManager) create(docID string) (*Hub, error) {
 		h.leaseLost = lease.Lost()
 	}
 	h.onStop = func(h *Hub) { m.remove(docID, h) }
+	h.m = m.metrics
 	return h, nil
 }
 
@@ -263,6 +273,7 @@ func (m *HubManager) remove(docID string, h *Hub) {
 	defer m.mu.Unlock()
 	if m.hubs[docID] == h {
 		delete(m.hubs, docID)
+		m.metrics.OpenDocuments.Dec()
 	}
 }
 

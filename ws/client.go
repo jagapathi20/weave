@@ -12,6 +12,7 @@ import (
 
 	"github.com/jagapathi20/weave/auth"
 	"github.com/jagapathi20/weave/meta"
+	"github.com/jagapathi20/weave/obs"
 	"github.com/jagapathi20/weave/perms"
 )
 
@@ -30,6 +31,8 @@ const (
 // Client is one WebSocket connection, i.e. one browser tab. Exactly two
 // goroutines own its lifecycle: readPump and writePump.
 type Client struct {
+	m *obs.Metrics // never nil (noMetrics by default)
+
 	hub    *Hub
 	conn   *websocket.Conn
 	siteID string
@@ -190,14 +193,20 @@ func (c *Client) recheckAccess() recheckResult {
 		changed := ac != c.access || c.uncertain
 		c.access, c.uncertain = ac, false
 		if changed {
+			c.m.AccessRechecks.WithLabelValues("changed").Inc()
 			c.sendAccess()
+		} else {
+			c.m.AccessRechecks.WithLabelValues("unchanged").Inc()
 		}
 		return accessConfirmed
 	case err == nil || errors.Is(err, meta.ErrNotFound):
+		c.m.AccessRechecks.WithLabelValues("revoked").Inc()
+		c.m.ForcedCloses.WithLabelValues("access_revoked").Inc()
 		c.sendError("your access to this document was removed")
 		c.closeWith(CloseAccessRevoked, "access revoked")
 		return accessRevoked
 	default:
+		c.m.AccessRechecks.WithLabelValues("error").Inc()
 		log.Printf("ws: client %s: permission re-check failed, pausing edits: %v", c.siteID, err)
 		c.uncertain = true
 		return accessUnknown
@@ -221,6 +230,7 @@ func NewClient(hub *Hub, conn *websocket.Conn, siteID string) *Client {
 		send:   make(chan []byte, sendBufferSize),
 
 		writeDone: make(chan struct{}),
+		m:         noMetrics,
 	}
 }
 
@@ -382,6 +392,7 @@ func (c *Client) readPump() {
 }
 
 func (c *Client) expired() {
+	c.m.ForcedCloses.WithLabelValues("token_expired").Inc()
 	c.sendError("access token expired")
 	c.closeWith(CloseAuthExpired, "access token expired")
 }
@@ -454,6 +465,7 @@ func (c *Client) reauth(payload []byte) (reauthed, closed bool) {
 		return false, false
 	}
 	if id.UserID != c.userID {
+		c.m.ForcedCloses.WithLabelValues("identity_mismatch").Inc()
 		c.sendError("reauth failed: token belongs to a different user")
 		c.closeWith(CloseAuthDenied, "identity mismatch")
 		return false, true

@@ -103,7 +103,7 @@ func NewServer(hubs *HubManager, opts ...ServerOption) *Server {
 //
 // 401 is "we don't know who you are". 403 ("we know you, and no") belongs to
 // authorization (Stage 4h): it needs the document's permissions.
-func (s *Server) authenticate(w http.ResponseWriter, r *http.Request) (auth.Identity, bool) {
+func (s *Server) authenticate(w http.ResponseWriter, r *http.Request) (auth.Identity, string) {
 	var id auth.Identity
 	var err error
 	if ticket := r.URL.Query().Get("ticket"); ticket != "" {
@@ -115,15 +115,16 @@ func (s *Server) authenticate(w http.ResponseWriter, r *http.Request) (auth.Iden
 	}
 	switch {
 	case err == nil:
-		return id, true
+		return id, ""
 	case errors.Is(err, auth.ErrInvalidToken):
 		w.Header().Set("WWW-Authenticate", `Bearer error="invalid_token"`)
 		http.Error(w, "authentication required: missing, invalid, expired or already-used credentials", http.StatusUnauthorized)
+		return auth.Identity{}, "unauthorized"
 	default: // the ticket store (Redis) is unreachable: not the caller's fault
 		log.Printf("ws: authentication unavailable: %v", err)
 		http.Error(w, "temporarily unavailable, retry shortly", http.StatusServiceUnavailable)
+		return auth.Identity{}, "unavailable"
 	}
-	return auth.Identity{}, false
 }
 
 // newSiteID returns a random, globally unique-for-practical-purposes site id.
@@ -155,13 +156,20 @@ func newSiteID() (string, error) {
 // closed with code CloseRedirect (4307). The upgrade response also sets a
 // "weave_instance" cookie so a load balancer can send the retry to that instance.
 func (s *Server) ServeWS(w http.ResponseWriter, r *http.Request) {
+	// Every return path sets outcome; it is counted once, here. The default
+	// covers any path that forgets to set it.
+	outcome := "internal_error"
+	defer func() { s.hubs.metrics.Connections.WithLabelValues(outcome).Inc() }()
+
 	if !websocket.IsWebSocketUpgrade(r) {
+		outcome = "bad_request"
 		http.Error(w, "expected a WebSocket upgrade request", http.StatusBadRequest)
 		return
 	}
 
 	docID := r.URL.Query().Get("doc")
 	if !ValidDocID(docID) {
+		outcome = "bad_request"
 		http.Error(w, "missing or invalid 'doc' query parameter (1-64 chars: letters, digits, - _)", http.StatusBadRequest)
 		return
 	}
@@ -170,8 +178,9 @@ func (s *Server) ServeWS(w http.ResponseWriter, r *http.Request) {
 	// burn a single-use ticket) but before Get (see authenticate).
 	var ident auth.Identity
 	if s.auth != nil {
-		var ok bool
-		if ident, ok = s.authenticate(w, r); !ok {
+		var failed string
+		if ident, failed = s.authenticate(w, r); failed != "" {
+			outcome = failed
 			return
 		}
 	}
@@ -199,9 +208,11 @@ func (s *Server) ServeWS(w http.ResponseWriter, r *http.Request) {
 		case err == nil || errors.Is(err, meta.ErrNotFound):
 			// "No such document" and "not yours" get the SAME answer, so the
 			// response does not confirm that a document exists.
+			outcome = "not_found"
 			http.Error(w, "document not found", http.StatusNotFound)
 			return
 		default:
+			outcome = "unavailable"
 			log.Printf("ws: authorization unavailable for doc %q: %v", docID, err)
 			http.Error(w, "temporarily unavailable, retry shortly", http.StatusServiceUnavailable)
 			return
@@ -215,13 +226,21 @@ func (s *Server) ServeWS(w http.ResponseWriter, r *http.Request) {
 	case errors.As(err, &notOwner):
 		// handled after the upgrade, below
 	case errors.Is(err, ErrTooManyDocuments):
+		outcome = "at_capacity"
 		http.Error(w, "server is at document capacity", http.StatusServiceUnavailable)
 		return
-	case errors.Is(err, ErrShuttingDown), errors.Is(err, ErrDraining), errors.Is(err, ErrOwnershipUnavailable):
+	case errors.Is(err, ErrShuttingDown), errors.Is(err, ErrDraining):
+		outcome = "draining"
+		log.Printf("ws: refusing doc %q: %v", docID, err)
+		http.Error(w, "temporarily unavailable, retry shortly", http.StatusServiceUnavailable)
+		return
+	case errors.Is(err, ErrOwnershipUnavailable):
+		outcome = "unavailable"
 		log.Printf("ws: refusing doc %q: %v", docID, err)
 		http.Error(w, "temporarily unavailable, retry shortly", http.StatusServiceUnavailable)
 		return
 	default:
+		outcome = "bad_request"
 		http.Error(w, "bad request", http.StatusBadRequest)
 		return
 	}
@@ -239,11 +258,13 @@ func (s *Server) ServeWS(w http.ResponseWriter, r *http.Request) {
 	}
 	conn, err := s.upgrader.Upgrade(w, r, upgradeHeader)
 	if err != nil {
+		outcome = "bad_request" // the upgrader already answered (bad origin, bad handshake)
 		log.Printf("ws: upgrade failed: %v", err)
 		return
 	}
 
 	client := NewClient(hub, conn, siteID)
+	client.m = s.hubs.metrics
 	if s.auth != nil {
 		client.setAuth(s.auth, ident)
 	}
@@ -254,6 +275,7 @@ func (s *Server) ServeWS(w http.ResponseWriter, r *http.Request) {
 	go client.writePump() // from here on, ONLY writePump writes to conn
 
 	if notOwner != nil {
+		outcome = "redirected"
 		client.redirect(redirectTo(notOwner.Owner))
 		return
 	}
@@ -265,8 +287,10 @@ func (s *Server) ServeWS(w http.ResponseWriter, r *http.Request) {
 	if _, err := s.hubs.Attach(docID, hub, client); err != nil {
 		switch {
 		case errors.As(err, &notOwner):
+			outcome = "redirected"
 			client.redirect(redirectTo(notOwner.Owner))
 		default:
+			outcome = "unavailable"
 			log.Printf("ws: could not attach client to %q: %v", docID, err)
 			client.sendError("temporarily unavailable, please reconnect")
 			client.closeSend()
@@ -274,6 +298,7 @@ func (s *Server) ServeWS(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	watchHandedOff = true // readPump stops the watch when the connection ends
+	outcome = "accepted"
 	go client.readPump()
 }
 

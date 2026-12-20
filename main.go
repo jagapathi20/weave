@@ -20,6 +20,7 @@ import (
 	"github.com/jagapathi20/weave/bus"
 	"github.com/jagapathi20/weave/docs"
 	"github.com/jagapathi20/weave/meta"
+	"github.com/jagapathi20/weave/obs"
 	"github.com/jagapathi20/weave/ownership"
 	"github.com/jagapathi20/weave/perms"
 	"github.com/jagapathi20/weave/store"
@@ -61,7 +62,8 @@ func main() {
 	defer stopWorkers()
 	drainFor := envDurationAllowZero("SHUTDOWN_DRAIN", defaultShutdownDrain)
 
-	var opts []ws.ManagerOption
+	metrics := obs.New()
+	opts := []ws.ManagerOption{ws.WithMetrics(metrics)}
 	var rdb *redis.Client
 	var owners *ownership.Registry
 
@@ -203,6 +205,30 @@ func main() {
 	var draining atomic.Bool
 	mux.HandleFunc("GET /healthz", healthHandler(&draining))
 
+	// Metrics. Prometheus scrapes them; they must not be public, because they
+	// reveal traffic and internals. Two ways to expose them, usable together:
+	//   METRICS_TOKEN  /metrics on the public port, requiring a bearer token
+	//                  (what a single-port host such as Render needs);
+	//   METRICS_ADDR   a separate listener (e.g. 127.0.0.1:9090 or a private
+	//                  network address) that serves them WITHOUT a token.
+	// With neither set, metrics are collected but not served.
+	var metricsSrv *http.Server
+	if token := os.Getenv("METRICS_TOKEN"); token != "" {
+		mux.Handle("GET /metrics", metrics.Handler(token))
+		log.Printf("metrics: /metrics on the public port (bearer token required)")
+	}
+	if addr := os.Getenv("METRICS_ADDR"); addr != "" {
+		mm := http.NewServeMux()
+		mm.Handle("GET /metrics", metrics.Handler(""))
+		metricsSrv = &http.Server{Addr: addr, Handler: mm}
+		go func() {
+			log.Printf("metrics: listening on %s", addr)
+			if err := metricsSrv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+				log.Fatalf("metrics listener: %v", err)
+			}
+		}()
+	}
+
 	port := os.Getenv("PORT")
 	if port == "" {
 		port = "8080"
@@ -245,6 +271,9 @@ func main() {
 	// 3. Background workers last: until the hubs stopped, they were still
 	//    serving open connections.
 	stopWorkers()
+	if metricsSrv != nil {
+		metricsSrv.Shutdown(sctx) // after the hubs, so the final flushes are still scrapeable until now
+	}
 	// Close the database pool only AFTER the hubs have stopped: their final
 	// flushes still call the after-save hook, which needs it.
 	if metaStore != nil {

@@ -102,10 +102,10 @@ The app needs each document's clients on its owning instance. Measured with real
 
 - **Logs** tell the story of one event; **metrics** tell the shape of many.
 - `log/slog`, text or JSON, every line tagged with the instance. A **trace id** (random UUID) is created for each client message, returned inside the error reply, logged by the hub and carried to other instances by byte-splicing into the bus copy; clients never see it.
-- Metrics (Prometheus): hub queue depth (senders *blocked* on the unbuffered channel, since `len(ch)` is always 0), queue wait and processing histograms, drops by reason (and by live document), message and connection outcomes, forced closes, permission re-checks, snapshot flushes, auth events, replication failures, open documents.
-- **Cardinality discipline:** every label comes from a fixed set; the only per-document series exists for live hubs and is deleted when the hub retires. Series are created at 0 so the first occurrence of an event is visible to `increase()`.
+- Metrics (Prometheus, `obs/`, built in Stage 16a): hub queue depth (`weave_hub_blocked_senders`: senders *blocked* on the unbuffered channel, since `len(ch)` is always 0), queue wait (timed from *before* the send, so blocked time counts) and processing histograms, dropped clients by reason (`slow_client`, `slow_joiner`), ops by source and result, replication errors, snapshot flushes, open documents, connection outcomes, forced closes, permission re-checks, plus Go runtime and process metrics. *Planned:* auth events.
+- **Cardinality discipline:** every label comes from a fixed set declared in `obs/`; no label carries a document, user or connection id. (The original spec labelled drops per connection, which creates a series per connection that never goes away; *which* client was slow is a question for the logs.) Series are created at 0 so the first occurrence of an event is visible to `increase()`. Each instance has its own registry, not Prometheus's global one, so tests do not collide.
 - **Failure logging is rate-limited** (one line per second per cause, with a suppressed count) because an incident that logs 25,000 lines in seconds becomes a second incident.
-- `/metrics` is served behind a bearer token and/or on an internal listener. Alert rules separate "one slow client" from "overloaded hub" by comparing drops with queue wait.
+- `/metrics` is served behind a bearer token (`METRICS_TOKEN`, compared in constant time) and/or on an internal listener (`METRICS_ADDR`); with neither, metrics are collected but not served. Alert rules separate "one slow client" from "overloaded hub" by comparing drops with queue wait.
 
 ## 11. Failure modes
 

@@ -11,8 +11,13 @@ import (
 
 	"github.com/jagapathi20/weave/bus"
 	"github.com/jagapathi20/weave/crdt"
+	"github.com/jagapathi20/weave/obs"
 	"github.com/jagapathi20/weave/ownership"
 )
+
+// noMetrics is used by hubs, managers and clients built without WithMetrics
+// (most tests): recording into it is harmless and nobody scrapes it.
+var noMetrics = obs.New()
 
 // ErrHubStopped is returned when a hub retired (idle, lease lost, shutdown)
 // between the moment a caller obtained it and the moment it used it. The
@@ -125,6 +130,7 @@ type Hub struct {
 	lease     *ownership.Lease // the right to serve this document (nil: ownership not in use)
 	leaseLost <-chan struct{}  // closed when the lease can no longer be trusted (nil: never)
 	onStop    func(*Hub)       // called by the hub when it is done, so the manager forgets it
+	m         *obs.Metrics     // never nil (noMetrics by default)
 	sub       bus.Subscription // the bus subscription, if any
 	idleAfter time.Duration    // retire after this long with no clients (0: never)
 	idleTimer *time.Timer      // armed only while there are no clients
@@ -167,17 +173,39 @@ func (h *Hub) Unregister(c *Client) {
 
 // submitInsert / submitDelete hand a client's op to the hub, or drop it
 // if the hub has retired (rather than blocking the client's readPump forever).
+//
+// They are where the hub's queue is measured. The channels are unbuffered, so
+// len(ch) is always 0: the queue is really the set of senders blocked here.
+// The wait is timed from BEFORE the send, so time spent blocked is counted.
 func (h *Hub) submitInsert(req insertRequest) {
+	start := h.enterQueue()
 	select {
 	case h.insertIn <- req:
+		h.leaveQueue(start, true)
 	case <-h.stopped:
+		h.leaveQueue(start, false)
 	}
 }
 
 func (h *Hub) submitDelete(req deleteRequest) {
+	start := h.enterQueue()
 	select {
 	case h.deleteIn <- req:
+		h.leaveQueue(start, true)
 	case <-h.stopped:
+		h.leaveQueue(start, false)
+	}
+}
+
+func (h *Hub) enterQueue() time.Time {
+	h.m.HubBlockedSenders.Inc()
+	return time.Now()
+}
+
+func (h *Hub) leaveQueue(start time.Time, accepted bool) {
+	h.m.HubBlockedSenders.Dec()
+	if accepted {
+		h.m.HubQueueWait.Observe(time.Since(start).Seconds())
 	}
 }
 
@@ -269,6 +297,7 @@ type deleteRequest struct {
 
 func NewHub(doc *crdt.Document) *Hub {
 	return &Hub{
+		m:          noMetrics,
 		doc:        doc,
 		clients:    make(map[*Client]bool),
 		register:   make(chan *Client),
@@ -329,20 +358,10 @@ func (h *Hub) Run() {
 			}
 
 		case req := <-h.insertIn:
-			if err := h.doc.ApplyRemoteInsert(req.op); err != nil {
-				req.from.sendError(err.Error())
-				continue
-			}
-			h.dirty = true
-			h.replicate(req.from, MsgInsertAck, toInsertPayload(req.op))
+			h.handleInsert(req)
 
 		case req := <-h.deleteIn:
-			if err := h.doc.ApplyRemoteDelete(req.op); err != nil {
-				req.from.sendError(err.Error())
-				continue
-			}
-			h.dirty = true
-			h.replicate(req.from, MsgDeleteAck, DeletePayload{ID: toWireID(req.op.ID)})
+			h.handleDelete(req)
 
 		// An op that another INSTANCE applied. A nil h.remote (no bus) is
 		// never ready in a select, so this case simply never fires.
@@ -383,6 +402,37 @@ func (h *Hub) Run() {
 	}
 }
 
+// handleInsert / handleDelete apply an op from a LOCAL client. Hub goroutine only.
+func (h *Hub) handleInsert(req insertRequest) {
+	defer h.observeProcessing("insert", time.Now())
+	if err := h.doc.ApplyRemoteInsert(req.op); err != nil {
+		h.m.Ops.WithLabelValues("local", "insert", "rejected").Inc()
+		req.from.sendError(err.Error())
+		return
+	}
+	h.m.Ops.WithLabelValues("local", "insert", "applied").Inc()
+	h.dirty = true
+	h.replicate(req.from, MsgInsertAck, toInsertPayload(req.op))
+}
+
+func (h *Hub) handleDelete(req deleteRequest) {
+	defer h.observeProcessing("delete", time.Now())
+	if err := h.doc.ApplyRemoteDelete(req.op); err != nil {
+		h.m.Ops.WithLabelValues("local", "delete", "rejected").Inc()
+		req.from.sendError(err.Error())
+		return
+	}
+	h.m.Ops.WithLabelValues("local", "delete", "applied").Inc()
+	h.dirty = true
+	h.replicate(req.from, MsgDeleteAck, DeletePayload{ID: toWireID(req.op.ID)})
+}
+
+// observeProcessing is deferred with time.Now() evaluated at the defer
+// statement, i.e. when processing STARTED.
+func (h *Hub) observeProcessing(kind string, start time.Time) {
+	h.m.HubProcessing.WithLabelValues(kind).Observe(time.Since(start).Seconds())
+}
+
 // replicate is the path for an op that arrived from a LOCAL client: encode
 // it once, broadcast to the other local clients, and queue it for
 // publication to other instances. The same bytes serve both purposes.
@@ -407,6 +457,7 @@ func (h *Hub) publish(raw []byte) {
 	case h.publishCh <- raw:
 	default:
 		h.droppedPublishes.Add(1)
+		h.m.ReplicationErrors.WithLabelValues("publish_queue_full").Inc()
 		log.Printf("hub[%s]: publish queue full, op NOT replicated (instances may diverge)", h.id)
 	}
 }
@@ -421,6 +472,7 @@ func (h *Hub) publisher() {
 		cancel()
 		if err != nil {
 			h.droppedPublishes.Add(1)
+			h.m.ReplicationErrors.WithLabelValues("publish_failed").Inc()
 			log.Printf("hub[%s]: publish failed, op NOT replicated: %v", h.id, err)
 		}
 	}
@@ -431,8 +483,10 @@ func (h *Hub) publisher() {
 // reached every instance via the bus, and re-publishing would make ops
 // bounce between instances forever.
 func (h *Hub) applyRemote(raw []byte) {
+	defer h.observeProcessing("remote", time.Now())
 	env, err := decode(raw)
 	if err != nil {
+		h.m.ReplicationErrors.WithLabelValues("bad_remote_message").Inc()
 		log.Printf("hub[%s]: bad remote message: %v", h.id, err)
 		return
 	}
@@ -440,27 +494,33 @@ func (h *Hub) applyRemote(raw []byte) {
 	case MsgInsertAck:
 		var p InsertPayload
 		if err := json.Unmarshal(env.Payload, &p); err != nil {
+			h.m.ReplicationErrors.WithLabelValues("bad_remote_message").Inc()
 			log.Printf("hub[%s]: bad remote insert: %v", h.id, err)
 			return
 		}
 		if err := h.doc.ApplyRemoteInsert(p.toOp()); err != nil {
+			h.m.Ops.WithLabelValues("remote", "insert", "rejected").Inc()
 			log.Printf("hub[%s]: remote insert %v not applied: %v", h.id, p.ID, err)
 			return
 		}
 	case MsgDeleteAck:
 		var p DeletePayload
 		if err := json.Unmarshal(env.Payload, &p); err != nil {
+			h.m.ReplicationErrors.WithLabelValues("bad_remote_message").Inc()
 			log.Printf("hub[%s]: bad remote delete: %v", h.id, err)
 			return
 		}
 		if err := h.doc.ApplyRemoteDelete(p.toOp()); err != nil {
+			h.m.Ops.WithLabelValues("remote", "delete", "rejected").Inc()
 			log.Printf("hub[%s]: remote delete %v not applied: %v", h.id, p.ID, err)
 			return
 		}
 	default:
+		h.m.ReplicationErrors.WithLabelValues("bad_remote_message").Inc()
 		log.Printf("hub[%s]: unexpected remote message type %q", h.id, env.Type)
 		return
 	}
+	h.m.Ops.WithLabelValues("remote", opType(env.Type), "applied").Inc()
 	h.dirty = true
 	h.broadcastRaw(nil, raw) // nil origin: every local client gets it
 }
@@ -612,10 +672,12 @@ func (h *Hub) flushFinished(err error) {
 	if err != nil {
 		h.dirty = true // not durable yet: try again on the next tick
 		h.failedFlushes.Add(1)
+		h.m.Flushes.WithLabelValues("error").Inc()
 		log.Printf("hub[%s]: flush FAILED, will retry (data since the last good flush is at risk): %v", h.id, err)
 		return
 	}
 	h.flushes.Add(1)
+	h.m.Flushes.WithLabelValues("ok").Inc()
 }
 
 // finalFlush runs once, when the hub is stopping: wait for any flush in
@@ -640,11 +702,13 @@ func (h *Hub) finalFlush() {
 	defer cancel()
 	if err := h.saver.Save(ctx, h.id, ops, deleted); err != nil {
 		h.failedFlushes.Add(1)
+		h.m.Flushes.WithLabelValues("error").Inc()
 		log.Printf("hub[%s]: FINAL flush failed, unsaved edits are lost: %v", h.id, err)
 		return
 	}
 	h.dirty = false
 	h.flushes.Add(1)
+	h.m.Flushes.WithLabelValues("ok").Inc()
 }
 
 // Stop asks the hub to flush and exit, and waits until it has (or ctx ends).
@@ -738,6 +802,7 @@ func (h *Hub) finishJoin(r joinResult) {
 		return
 	}
 	if !r.c.trySend(r.raw) {
+		h.m.Drops.WithLabelValues("slow_joiner").Inc()
 		log.Printf("hub[%s]: client %s send buffer full at registration, dropping", h.id, r.c.siteID)
 		r.c.closeSend()
 		h.armIdle()
@@ -745,6 +810,7 @@ func (h *Hub) finishJoin(r joinResult) {
 	}
 	for _, raw := range j.buffered {
 		if !r.c.trySend(raw) {
+			h.m.Drops.WithLabelValues("slow_joiner").Inc()
 			log.Printf("hub[%s]: client %s could not take its buffered edits, dropping", h.id, r.c.siteID)
 			r.c.closeSend()
 			h.armIdle()
@@ -764,6 +830,7 @@ func (h *Hub) broadcastRaw(origin *Client, raw []byte) {
 			continue
 		}
 		if !c.trySend(raw) {
+			h.m.Drops.WithLabelValues("slow_client").Inc()
 			log.Printf("hub[%s]: client %s send buffer full, dropping", h.id, c.siteID)
 			delete(h.clients, c)
 			c.closeSend()
@@ -776,6 +843,7 @@ func (h *Hub) broadcastRaw(origin *Client, raw []byte) {
 			continue
 		}
 		if len(j.buffered) >= maxJoinBuffer {
+			h.m.Drops.WithLabelValues("slow_joiner").Inc()
 			log.Printf("hub[%s]: client %s is too slow to join (%d edits waiting), dropping", h.id, c.siteID, len(j.buffered))
 			delete(h.joining, c)
 			c.closeSend()
@@ -784,4 +852,12 @@ func (h *Hub) broadcastRaw(origin *Client, raw []byte) {
 		j.buffered = append(j.buffered, raw)
 	}
 	h.armIdle() // a dropped client may have been the last one
+}
+
+// opType maps a replicated message type to the "type" label of weave_ops_total.
+func opType(t MsgType) string {
+	if t == MsgDeleteAck {
+		return "delete"
+	}
+	return "insert"
 }
