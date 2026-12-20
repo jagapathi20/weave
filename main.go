@@ -112,8 +112,8 @@ func main() {
 			owners = ownership.New(ownership.NewRedisKV(rdb),
 				ownership.Info{ID: instanceID, URL: os.Getenv("PUBLIC_URL")},
 				ownership.Options{TTL: ttl, RenewEvery: renew})
-			opts = append(opts, ws.WithOwnership(owners), ws.WithIdleTimeout(envDuration("IDLE_TIMEOUT", defaultIdleTimeout)))
-			slog.Info("document ownership enabled", "lease", ttl, "renew_every", renew, "idle_release", envDuration("IDLE_TIMEOUT", defaultIdleTimeout))
+			opts = append(opts, ws.WithOwnership(owners))
+			slog.Info("document ownership enabled", "lease", ttl, "renew_every", renew)
 		}
 	} else {
 		slog.Info("REDIS_URL not set: single-instance mode")
@@ -148,7 +148,13 @@ func main() {
 			// After every durable flush, record "content saved at" in Postgres.
 			snapshots = ws.WithAfterSave(snapshots, metaStore.TouchContentSaved)
 		}
-		opts = append(opts, ws.WithPersistence(snapshots, interval))
+		// Idle documents are saved and released after IDLE_TIMEOUT. This needs
+		// persistence (an unsaved document cannot be dropped) but NOT
+		// ownership: it used to be enabled only with ownership, so running
+		// with OWNERSHIP=off (as on Render) kept every document in memory.
+		idle := envDuration("IDLE_TIMEOUT", defaultIdleTimeout)
+		opts = append(opts, ws.WithPersistence(snapshots, interval), ws.WithIdleTimeout(idle))
+		slog.Info("idle documents are saved and released", "after", idle)
 	} else {
 		slog.Warn("R2_* not set: documents live in memory only and are lost on restart")
 	}

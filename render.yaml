@@ -1,0 +1,51 @@
+# Render Blueprint: the production configuration of Weave on Render, kept in
+# the repo so it is reviewable. Applying it (Render: New > Blueprint) creates a
+# NEW service; an existing service is configured in the dashboard to match.
+#
+# Secrets are declared with sync: false: their values are entered in the
+# Render dashboard and never committed.
+services:
+  - type: web
+    name: weave
+    runtime: docker
+    plan: free
+    dockerfilePath: ./Dockerfile
+    # Shallow check: 200 while serving, 503 while draining. Render uses it to
+    # decide when a new deploy may take traffic.
+    healthCheckPath: /healthz
+    # Shutdown: Render moves traffic to the new instance, waits 60s, sends
+    # SIGTERM, and SIGKILLs after maxShutdownDelaySeconds (default 30). Weave
+    # needs SHUTDOWN_DRAIN (0 here) + up to 20s to flush; 30 is enough.
+    envVars:
+      # --- Render specifics -------------------------------------------------
+      - key: TRUST_PROXY_HOPS
+        value: "1" # Render's router adds one X-Forwarded-For hop. With 0, every
+                   # visitor looks like the router's IP and shares one login rate limit.
+      - key: SHUTDOWN_DRAIN
+        value: "0" # Render has already moved traffic away before SIGTERM.
+      - key: OWNERSHIP
+        value: "off" # See README "Deploying": Render gives every instance the
+                     # same URL, so a redirect to the owning instance would point
+                     # back at the router. During a deploy's 60s overlap both
+                     # instances serve and stay in sync through Redis pub/sub.
+      # --- Services (secrets: enter in the dashboard) ------------------------
+      - key: REDIS_URL # Upstash, rediss://...
+        sync: false
+      - key: DATABASE_URL # Neon Postgres
+        sync: false
+      - key: R2_ENDPOINT
+        sync: false
+      - key: R2_BUCKET
+        sync: false
+      - key: R2_ACCESS_KEY_ID
+        sync: false
+      - key: R2_SECRET_ACCESS_KEY
+        sync: false
+      - key: JWT_SECRET
+        sync: false
+      - key: METRICS_TOKEN
+        sync: false
+      - key: CORS_ORIGINS # the frontend's origin, once there is one
+        sync: false
+      - key: ALLOW_GUEST
+        value: "on" # recruiters can try it without signing up

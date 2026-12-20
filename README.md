@@ -93,6 +93,16 @@ Optional configuration:
 | `METRICS_ADDR` | Serve `/metrics` without a token on a separate, private listener (e.g. `127.0.0.1:9090`) |
 | `LOG_FORMAT` (`text`/`json`), `LOG_LEVEL` (`debug`/`info`/`warn`/`error`) | Logging; `debug` logs every applied op with its trace id |
 
+## Deploying (Render)
+
+`Dockerfile` builds a static binary into a distroless image; `render.yaml` records the Render configuration. Three settings are specific to Render:
+
+- **`TRUST_PROXY_HOPS=1`.** Render's router adds one `X-Forwarded-For` hop. Left at 0, every visitor appears to come from the router's address and all of them share one login rate limit.
+- **`OWNERSHIP=off`.** Ownership redirects a client to the instance that owns its document, which needs a balancer that can route to a named instance (see `deploy/haproxy/`, tested with `cmd/lbcheck`). Render gives every instance the same URL, so during a deploy, when the old and new instances overlap for about 60 seconds, a redirect would point back at the router. With ownership off, both instances serve and stay in sync through Redis pub/sub, which is the mode the replication layer was built for first.
+- **`SHUTDOWN_DRAIN=0`.** Render moves traffic to the new instance before sending SIGTERM, so there is nothing to drain; the flush that follows must finish within Render's shutdown delay (30 seconds by default).
+
+Use a database, bucket and Redis of Weave's own: the schema and the snapshot format are not compatible with earlier prototypes.
+
 ## Tests
 
 ```bash
